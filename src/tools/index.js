@@ -5,6 +5,7 @@ import {registerTranslationTools} from './translation.js'
 import {registerTermTools} from './terms.js'
 import {registerTaskTools} from './tasks.js'
 import {registerCollaborationTools} from './collaboration.js'
+import {registerCommentTools} from './comments.js'
 
 export function registerTools(server, client) {
   registerProjectTools(server, client)
@@ -14,4 +15,5 @@ export function registerTools(server, client) {
   registerTermTools(server, client)
   registerTaskTools(server, client)
   registerCollaborationTools(server, client)
+  registerCommentTools(server, client)
 }
