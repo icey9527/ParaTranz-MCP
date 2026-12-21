@@ -1,18 +1,185 @@
 import {ApiError} from './errors.js'
+import {chmod, mkdir, readFile, writeFile} from 'node:fs/promises'
+import {dirname} from 'node:path'
 
 const DEFAULT_TIMEOUT = 60000
+const DEFAULT_MIN_INTERVAL = 200
+const DEFAULT_SID_TTL = 12 * 60 * 60 * 1000
+const SID_EXPIRY_SKEW = 60 * 1000
+
+// 全局串行队列状态
+let queueTail = Promise.resolve()
+let lastRequestStartedAt = 0
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms))
+}
+
+function enqueueGlobal(task, minIntervalMs) {
+  const run = async () => {
+    const wait = lastRequestStartedAt + minIntervalMs - Date.now()
+    if (wait > 0) {
+      await sleep(wait)
+    }
+    lastRequestStartedAt = Date.now()
+    return task()
+  }
+  const result = queueTail.then(run, run)
+  queueTail = result.then(() => undefined, () => undefined)
+  return result
+}
+
+async function cancelResponseBody(response) {
+  try {
+    if (response?.body && typeof response.body.cancel === 'function') {
+      await response.body.cancel()
+    }
+  } catch {
+    // 忽略取消响应体失败
+  }
+}
+
+function getRetryAfterMs(headers) {
+  const raw = headers?.get?.('retry-after')
+  if (raw !== null && raw !== undefined && raw !== '') {
+    const seconds = Number(raw)
+    if (Number.isFinite(seconds) && seconds >= 0) {
+      return seconds * 1000
+    }
+    const time = Date.parse(raw)
+    if (!Number.isNaN(time)) {
+      return Math.max(0, time - Date.now())
+    }
+  }
+  return 2000
+}
+
+function getSetCookieHeaders(headers) {
+  if (!headers) {
+    return []
+  }
+  if (typeof headers.getSetCookie === 'function') {
+    const list = headers.getSetCookie()
+    if (Array.isArray(list) && list.length > 0) {
+      return list
+    }
+  }
+  if (typeof headers.raw === 'function') {
+    const raw = headers.raw()
+    const list = raw?.['set-cookie']
+    if (Array.isArray(list)) {
+      return list
+    }
+    if (typeof list === 'string') {
+      return [list]
+    }
+  }
+  if (typeof headers.get === 'function') {
+    const single = headers.get('set-cookie')
+    if (single) {
+      // 只按“逗号后紧跟新 cookie 名=”拆分，避免拆坏 Expires 中的逗号
+      return String(single).split(/,(?=\s*[^;,\s]+=)/)
+    }
+  }
+  return []
+}
+
+function unquote(value) {
+  const text = String(value)
+  if (text.length >= 2 && text.startsWith('"') && text.endsWith('"')) {
+    return text.slice(1, -1)
+  }
+  return text
+}
+
+function parseCookieHeader(line) {
+  if (!line || typeof line !== 'string') {
+    return null
+  }
+  const parts = line.split(';')
+  const first = parts.shift()?.trim()
+  if (!first) {
+    return null
+  }
+  const eq = first.indexOf('=')
+  if (eq < 0) {
+    return null
+  }
+  const name = first.slice(0, eq).trim()
+  const value = first.slice(eq + 1).trim()
+
+  let maxAge
+  let expires
+  for (const part of parts) {
+    const idx = part.indexOf('=')
+    if (idx < 0) {
+      continue
+    }
+    const key = part.slice(0, idx).trim().toLowerCase()
+    const val = part.slice(idx + 1).trim()
+    if (key === 'max-age' && val !== '') {
+      const number = Number(unquote(val))
+      if (Number.isFinite(number)) {
+        maxAge = number
+      }
+    } else if (key === 'expires') {
+      const time = Date.parse(val)
+      if (!Number.isNaN(time)) {
+        expires = time
+      }
+    }
+  }
+
+  let expiresAt
+  if (maxAge !== undefined) {
+    expiresAt = Date.now() + maxAge * 1000
+  } else if (expires !== undefined) {
+    expiresAt = expires
+  }
+
+  return {name, value, expiresAt}
+}
 
 export class ParatranzClient {
   #baseUrl
+  #origin
   #token
+  #tokenTail
   #timeoutMs
   #fetch
+  #allowWrite
+  #sessionPath
+  #minIntervalMs
 
-  constructor({baseUrl, token, timeoutMs = DEFAULT_TIMEOUT, fetchImpl = globalThis.fetch}) {
+  #sid = null
+  #sidExpiresAt = 0
+  #sidEpoch = 0
+  #sessionLoaded = false
+  #sessionLoadPromise = null
+  #sidRefreshPromise = null
+
+  constructor({
+    baseUrl,
+    token,
+    timeoutMs = DEFAULT_TIMEOUT,
+    fetchImpl = globalThis.fetch,
+    allowWrite = false,
+    sessionPath,
+    minIntervalMs = DEFAULT_MIN_INTERVAL
+  }) {
     this.#baseUrl = String(baseUrl).replace(/\/+$/, '')
+    this.#origin = new URL(this.#baseUrl).origin
     this.#token = token
+    this.#tokenTail = token === undefined || token === null ? '' : String(token).slice(-8)
     this.#timeoutMs = timeoutMs
     this.#fetch = fetchImpl
+    this.#allowWrite = Boolean(allowWrite)
+    this.#sessionPath = sessionPath || null
+
+    const interval = Number(minIntervalMs)
+    this.#minIntervalMs = Number.isFinite(interval) && interval >= 0
+      ? interval
+      : DEFAULT_MIN_INTERVAL
   }
 
   #buildUrl(path, query) {
@@ -30,34 +197,41 @@ export class ParatranzClient {
     return url
   }
 
-  async request(method, path, {query, body, formData, redirect = 'follow'} = {}) {
-    const headers = {
-      Authorization: `Bearer ${this.#token}`
-    }
+  async #fetchWithRateRetry(url, init) {
+    return enqueueGlobal(async () => {
+      let response = await this.#fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(this.#timeoutMs)
+      })
 
-    let payload
-    if (formData) {
-      payload = formData
-    } else if (body !== undefined) {
-      headers['Content-Type'] = 'application/json'
-      payload = JSON.stringify(body)
-    }
+      if (response.status === 429) {
+        const delay = getRetryAfterMs(response.headers)
+        await cancelResponseBody(response)
+        await sleep(delay)
 
-    const response = await this.#fetch(this.#buildUrl(path, query), {
-      method,
-      headers,
-      body: payload,
-      redirect,
-      signal: AbortSignal.timeout(this.#timeoutMs)
-    })
+        const wait = lastRequestStartedAt + this.#minIntervalMs - Date.now()
+        if (wait > 0) {
+          await sleep(wait)
+        }
+        lastRequestStartedAt = Date.now()
 
+        response = await this.#fetch(url, {
+          ...init,
+          signal: AbortSignal.timeout(this.#timeoutMs)
+        })
+      }
+
+      return response
+    }, this.#minIntervalMs)
+  }
+
+  async #handleResponse(response, redirect) {
     if (redirect === 'manual' && response.status >= 300 && response.status < 400) {
       return {status: response.status, location: response.headers.get('location')}
     }
 
     if (!response.ok) {
-      const error = await this.#parseError(response)
-      throw error
+      throw await this.#parseError(response)
     }
 
     if (response.status === 204) {
@@ -86,27 +260,304 @@ export class ParatranzClient {
     })
   }
 
+  #wrapSidError(err) {
+    if (err && err.code === 'PARATRANZ_SID_ERROR') {
+      return err
+    }
+    const detail = err?.message || String(err)
+    const wrapped = new Error(
+      `获取 ParaTranz 写操作会话(sid)失败，已取消写操作且不会回退为 token：${detail}`,
+      {cause: err}
+    )
+    wrapped.code = 'PARATRANZ_SID_ERROR'
+    return wrapped
+  }
+
+  #loadSession() {
+    if (this.#sessionLoaded) {
+      return Promise.resolve()
+    }
+    if (this.#sessionLoadPromise) {
+      return this.#sessionLoadPromise
+    }
+
+    const load = (async () => {
+      try {
+        if (this.#sessionPath) {
+          const text = await readFile(this.#sessionPath, 'utf8')
+          const data = JSON.parse(text)
+          const expiresAt = Number(data?.expiresAt)
+          if (
+            data &&
+            typeof data.sid === 'string' &&
+            data.sid.length > 0 &&
+            Number.isFinite(expiresAt) &&
+            data.tokenTail === this.#tokenTail &&
+            Date.now() < expiresAt - SID_EXPIRY_SKEW
+          ) {
+            this.#sid = data.sid
+            this.#sidExpiresAt = expiresAt
+            this.#sidEpoch += 1
+          }
+        }
+      } catch {
+        // 忽略不存在、损坏或无效的会话文件
+      } finally {
+        this.#sessionLoaded = true
+      }
+    })()
+
+    const p = load.finally(() => {
+      this.#sessionLoadPromise = null
+    })
+    this.#sessionLoadPromise = p
+    return p
+  }
+
+  #isSidUsable() {
+    return Boolean(this.#sid) &&
+      Number.isFinite(this.#sidExpiresAt) &&
+      Date.now() < this.#sidExpiresAt - SID_EXPIRY_SKEW
+  }
+
+  async #getSid(forceRefresh) {
+    await this.#loadSession()
+
+    if (this.#sidRefreshPromise) {
+      return this.#sidRefreshPromise
+    }
+
+    if (!forceRefresh && this.#isSidUsable()) {
+      return this.#sid
+    }
+
+    return this.#refreshSid()
+  }
+
+  #refreshSid() {
+    if (this.#sidRefreshPromise) {
+      return this.#sidRefreshPromise
+    }
+
+    const p = this.#doRefreshSid()
+      .catch(err => {
+        this.#sid = null
+        this.#sidExpiresAt = 0
+        throw err
+      })
+      .finally(() => {
+        if (this.#sidRefreshPromise === p) {
+          this.#sidRefreshPromise = null
+        }
+      })
+
+    this.#sidRefreshPromise = p
+    return p
+  }
+
+  async #doRefreshSid() {
+    if (!this.#token) {
+      throw new Error('缺少 token，无法换取 sid')
+    }
+
+    const url = new URL('/oauth/token', this.#origin)
+    const response = await this.#fetchWithRateRetry(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${this.#token}`
+      },
+      redirect: 'manual'
+    })
+
+    const isRedirect = response.status >= 300 && response.status < 400
+    if (!response.ok && !isRedirect) {
+      throw await this.#parseError(response)
+    }
+
+    const cookieLines = getSetCookieHeaders(response.headers)
+    let sid = null
+    let cookieExpiresAt
+
+    for (const line of cookieLines) {
+      const cookie = parseCookieHeader(line)
+      if (!cookie) {
+        continue
+      }
+
+      if (cookie.name === 'sid' && cookie.value) {
+        sid = cookie.value
+        cookieExpiresAt = cookie.expiresAt
+      } else if (cookie.name === 'user') {
+        try {
+          // user cookie 为 URL 编码的 JSON
+          const decoded = decodeURIComponent(unquote(cookie.value))
+          JSON.parse(decoded)
+        } catch {
+          // user Cookie 解析失败不影响 sid
+        }
+      }
+    }
+
+    await cancelResponseBody(response)
+
+    if (!sid) {
+      throw new Error('换 sid 失败：/oauth/token 响应未包含 sid Cookie')
+    }
+
+    const now = Date.now()
+    this.#sid = sid
+    this.#sidExpiresAt = cookieExpiresAt !== undefined
+      ? cookieExpiresAt
+      : now + DEFAULT_SID_TTL
+    this.#sidEpoch += 1
+
+    await this.#persistSession()
+    return sid
+  }
+
+  async #persistSession() {
+    if (!this.#sessionPath) {
+      return
+    }
+
+    const data = JSON.stringify({
+      sid: this.#sid,
+      expiresAt: this.#sidExpiresAt,
+      tokenTail: this.#tokenTail
+    })
+
+    try {
+      const dir = dirname(this.#sessionPath)
+      if (dir) {
+        await mkdir(dir, {recursive: true})
+      }
+      await writeFile(this.#sessionPath, data, {mode: 0o600})
+      await chmod(this.#sessionPath, 0o600).catch(() => {})
+    } catch {
+      // 落盘失败不影响请求
+    }
+  }
+
+  async request(method, path, {
+    query,
+    body,
+    formData,
+    redirect = 'follow',
+    dryRun = false
+  } = {}) {
+    const upperMethod = String(method).toUpperCase()
+    const isWrite = upperMethod !== 'GET' && upperMethod !== 'HEAD'
+
+    // dryRun 不发请求，也不触发写安全门
+    if (dryRun) {
+      return {dryRun: true, method: upperMethod, path, body}
+    }
+
+    if (isWrite && !this.#allowWrite) {
+      throw new Error('写操作被禁用：请设置 PARATRANZ_ALLOW_WRITE=1 以启用 POST/PUT/DELETE')
+    }
+
+    const url = this.#buildUrl(path, query)
+    const baseHeaders = {}
+    let payload
+
+    if (formData !== undefined && formData !== null) {
+      payload = formData
+    } else if (body !== undefined) {
+      baseHeaders['Content-Type'] = 'application/json'
+      payload = JSON.stringify(body)
+    }
+
+    let sid
+    let sidEpoch = 0
+    if (isWrite) {
+      try {
+        sid = await this.#getSid(false)
+        sidEpoch = this.#sidEpoch
+      } catch (err) {
+        throw this.#wrapSidError(err)
+      }
+    }
+
+    let authRetried = false
+
+    while (true) {
+      const headers = {...baseHeaders}
+      if (isWrite) {
+        // 写操作绝不能带 Authorization
+        headers.Cookie = `sid=${sid}`
+      } else {
+        headers.Authorization = `Bearer ${this.#token}`
+      }
+
+      const response = await this.#fetchWithRateRetry(url, {
+        method: upperMethod,
+        headers,
+        body: payload,
+        redirect
+      })
+
+      if (isWrite && (response.status === 401 || response.status === 403) && !authRetried) {
+        await cancelResponseBody(response)
+        authRetried = true
+
+        try {
+          if (this.#sidEpoch === sidEpoch) {
+            sid = await this.#getSid(true)
+          } else {
+            sid = await this.#getSid(false)
+          }
+          sidEpoch = this.#sidEpoch
+        } catch (err) {
+          throw this.#wrapSidError(err)
+        }
+
+        continue
+      }
+
+      return await this.#handleResponse(response, redirect)
+    }
+  }
+
   get(path, query) {
     return this.request('GET', path, {query})
   }
 
-  post(path, body, query) {
-    return this.request('POST', path, {body, query})
+  post(path, body, query, options = {}) {
+    return this.request('POST', path, {
+      body,
+      query,
+      dryRun: options?.dryRun
+    })
   }
 
-  put(path, body, query) {
-    return this.request('PUT', path, {body, query})
+  put(path, body, query, options = {}) {
+    return this.request('PUT', path, {
+      body,
+      query,
+      dryRun: options?.dryRun
+    })
   }
 
-  delete(path, query) {
-    return this.request('DELETE', path, {query})
+  delete(path, query, options = {}) {
+    return this.request('DELETE', path, {
+      query,
+      dryRun: options?.dryRun
+    })
   }
 
-  getRedirect(path, query) {
-    return this.request('GET', path, {query, redirect: 'manual'})
+  getRedirect(path, query, options = {}) {
+    return this.request('GET', path, {
+      query,
+      redirect: 'manual',
+      dryRun: options?.dryRun
+    })
   }
 
-  postForm(path, formData, query) {
+  postForm(path, formData, query, options = {}) {
+    if (options?.dryRun) {
+      return Promise.resolve({dryRun: true, method: 'POST', path})
+    }
     return this.request('POST', path, {formData, query})
   }
 }
