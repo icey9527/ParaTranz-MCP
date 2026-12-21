@@ -38,10 +38,12 @@ test('registers the full tool set', () => {
   registerTools(server, createFakeClient())
 
   assert.deepEqual([...server.tools.keys()].sort(), [
+    'add_comment',
     'batch_update_strings',
     'create_issue',
     'create_task',
     'create_term',
+    'delete_comment',
     'get_announcement',
     'get_artifact_link',
     'get_file',
@@ -62,6 +64,7 @@ test('registers the full tool set', () => {
     'import_file_translation',
     'import_terms',
     'list_announcements',
+    'list_comments',
     'list_file_labels',
     'list_file_revisions',
     'list_files',
@@ -69,6 +72,7 @@ test('registers the full tool set', () => {
     'list_issues',
     'list_jobs',
     'list_members',
+    'list_notifications',
     'list_projects',
     'list_strings',
     'list_tasks',
