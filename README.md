@@ -125,3 +125,11 @@ yarn test
 ## License
 
 [MIT](./LICENSE)
+
+## Fork 增强（icey9527）
+
+- 写操作自动用 Token 换 sid 会话署名（只带 Cookie，不带 Authorization），编辑记录会署名，不再是匿名导入。
+- 新增工具：`list_comments` / `add_comment` / `delete_comment`（词条评论读写）、`list_notifications`（站内通知）。
+- `update_string` 改走集合路径（单条路径回 200 但不生效）；`batch_update_strings` 自动按 100 条分块。
+- 写安全门：默认不允许写，设置环境变量 `PARATRANZ_ALLOW_WRITE=1` 才开启；写工具支持 `dryRun` 预演。
+- 可选 `PARATRANZ_SESSION_PATH`：sid 会话缓存文件路径。
