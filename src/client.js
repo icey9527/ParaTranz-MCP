@@ -1,5 +1,6 @@
 import {ApiError} from './errors.js'
-import {chmod, mkdir, readFile, writeFile} from 'node:fs/promises'
+import {createHash} from 'node:crypto'
+import {chmod, mkdir, readFile, unlink, writeFile} from 'node:fs/promises'
 import {dirname} from 'node:path'
 
 const DEFAULT_TIMEOUT = 60000
@@ -137,14 +138,14 @@ function parseCookieHeader(line) {
     expiresAt = expires
   }
 
-  return {name, value, expiresAt}
+  return {name, value, expiresAt, maxAge, expires}
 }
 
 export class ParatranzClient {
   #baseUrl
   #origin
   #token
-  #tokenTail
+  #tokenFingerprint
   #timeoutMs
   #fetch
   #allowWrite
@@ -170,7 +171,8 @@ export class ParatranzClient {
     this.#baseUrl = String(baseUrl).replace(/\/+$/, '')
     this.#origin = new URL(this.#baseUrl).origin
     this.#token = token
-    this.#tokenTail = token === undefined || token === null ? '' : String(token).slice(-8)
+    const tokenText = token === undefined || token === null ? '' : String(token)
+    this.#tokenFingerprint = createHash('sha256').update(tokenText).digest('hex')
     this.#timeoutMs = timeoutMs
     this.#fetch = fetchImpl
     this.#allowWrite = Boolean(allowWrite)
@@ -292,7 +294,8 @@ export class ParatranzClient {
             typeof data.sid === 'string' &&
             data.sid.length > 0 &&
             Number.isFinite(expiresAt) &&
-            data.tokenTail === this.#tokenTail &&
+            data.origin === this.#origin &&
+            data.tokenFingerprint === this.#tokenFingerprint &&
             Date.now() < expiresAt - SID_EXPIRY_SKEW
           ) {
             this.#sid = data.sid
@@ -340,9 +343,8 @@ export class ParatranzClient {
     }
 
     const p = this.#doRefreshSid()
-      .catch(err => {
-        this.#sid = null
-        this.#sidExpiresAt = 0
+      .catch(async err => {
+        await this.#invalidateSid()
         throw err
       })
       .finally(() => {
@@ -377,6 +379,7 @@ export class ParatranzClient {
     const cookieLines = getSetCookieHeaders(response.headers)
     let sid = null
     let cookieExpiresAt
+    const now = Date.now()
 
     for (const line of cookieLines) {
       const cookie = parseCookieHeader(line)
@@ -385,7 +388,18 @@ export class ParatranzClient {
       }
 
       if (cookie.name === 'sid' && cookie.value) {
-        sid = cookie.value
+        const sidValue = unquote(cookie.value)
+        if (!sidValue) {
+          continue
+        }
+        const expiredByMaxAge = cookie.maxAge !== undefined && cookie.maxAge <= 0
+        const expiredByExpires =
+          cookie.expires !== undefined &&
+          cookie.expires <= now + SID_EXPIRY_SKEW
+        if (expiredByMaxAge || expiredByExpires) {
+          continue
+        }
+        sid = sidValue
         cookieExpiresAt = cookie.expiresAt
       } else if (cookie.name === 'user') {
         try {
@@ -401,10 +415,9 @@ export class ParatranzClient {
     await cancelResponseBody(response)
 
     if (!sid) {
-      throw new Error('换 sid 失败：/oauth/token 响应未包含 sid Cookie')
+      throw new Error('换 sid 失败：/oauth/token 响应未包含有效的 sid Cookie')
     }
 
-    const now = Date.now()
     this.#sid = sid
     this.#sidExpiresAt = cookieExpiresAt !== undefined
       ? cookieExpiresAt
@@ -415,6 +428,24 @@ export class ParatranzClient {
     return sid
   }
 
+  async #deletePersistedSession() {
+    if (!this.#sessionPath) {
+      return
+    }
+    try {
+      await unlink(this.#sessionPath)
+    } catch {
+      // 忽略不存在或删除失败
+    }
+  }
+
+  async #invalidateSid() {
+    this.#sid = null
+    this.#sidExpiresAt = 0
+    this.#sidEpoch += 1
+    await this.#deletePersistedSession()
+  }
+
   async #persistSession() {
     if (!this.#sessionPath) {
       return
@@ -423,7 +454,8 @@ export class ParatranzClient {
     const data = JSON.stringify({
       sid: this.#sid,
       expiresAt: this.#sidExpiresAt,
-      tokenTail: this.#tokenTail
+      origin: this.#origin,
+      tokenFingerprint: this.#tokenFingerprint
     })
 
     try {
@@ -497,22 +529,30 @@ export class ParatranzClient {
         redirect
       })
 
-      if (isWrite && (response.status === 401 || response.status === 403) && !authRetried) {
-        await cancelResponseBody(response)
-        authRetried = true
+      if (isWrite && response.status === 401) {
+        if (!authRetried) {
+          await cancelResponseBody(response)
+          authRetried = true
 
-        try {
-          if (this.#sidEpoch === sidEpoch) {
-            sid = await this.#getSid(true)
-          } else {
-            sid = await this.#getSid(false)
+          try {
+            if (this.#sidEpoch === sidEpoch) {
+              await this.#invalidateSid()
+              sid = await this.#getSid(true)
+            } else {
+              sid = await this.#getSid(false)
+            }
+            sidEpoch = this.#sidEpoch
+          } catch (err) {
+            throw this.#wrapSidError(err)
           }
-          sidEpoch = this.#sidEpoch
-        } catch (err) {
-          throw this.#wrapSidError(err)
+
+          continue
         }
 
-        continue
+        if (this.#sidEpoch === sidEpoch) {
+          await this.#invalidateSid()
+        }
+        return await this.#handleResponse(response, redirect)
       }
 
       return await this.#handleResponse(response, redirect)
