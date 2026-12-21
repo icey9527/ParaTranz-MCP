@@ -5,6 +5,7 @@ import {createSerialQueue} from '../serial-queue.js'
 const projectId = z.number().int().positive().describe('Project ID')
 const stringId = z.number().int().positive().describe('String ID')
 const idList = description => z.array(z.number().int().positive()).optional().describe(description)
+const dryRun = z.boolean().optional().describe('仅预演，不实际写入')
 
 const FILTER_OPERATORS = 'Field suffix operators: "=" fuzzy (default), "!=", "@=" prefix, ' +
   '"^=" starts with, "$=" ends with, "~=" regex, "!@=", "!^=", "!$=", "!~=", ">=", "<=". ' +
@@ -155,7 +156,9 @@ export function registerStringTools(server, client) {
 
   server.registerTool('update_string', {
     title: 'Update string',
-    description: 'Update a single string. Prefer batch_update_strings when updating multiple strings. ' +
+    description: 'Update a single string via the collection edit endpoint; the single-string path ' +
+      'does not take effect, so this tool uses PUT /strings with op=edit. ' +
+      'Prefer batch_update_strings when updating multiple strings. ' +
       'Requires translator role or above. ' +
       'Changing key/original/context, hiding or locking a string requires manager. ' +
       'Pass fileId to move the string to another file of the same project.',
@@ -167,19 +170,26 @@ export function registerStringTools(server, client) {
       context: z.string().optional().describe('String context; manager only'),
       key: z.string().optional().describe('String key; manager only'),
       original: z.string().optional().describe('Original text; manager only'),
-      fileId: z.number().int().positive().optional().describe('Move the string to this file')
+      fileId: z.number().int().positive().optional().describe('Move the string to this file'),
+      dryRun
     }
-  }, ({projectId, stringId, ...raw}) => callTool(() => {
-    const body = Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== undefined))
-    if (!Object.keys(body).length) {
+  }, ({projectId, stringId, dryRun, ...raw}) => callTool(() => {
+    const fields = Object.fromEntries(Object.entries(raw).filter(([, value]) => value !== undefined))
+    if (!Object.keys(fields).length) {
       throw new Error('Provide at least one field to update')
     }
-    return client.put(`/projects/${projectId}/strings/${stringId}`, body)
+    return client.put(
+      `/projects/${projectId}/strings`,
+      {op: 'edit', items: [{id: stringId, ...fields}]},
+      undefined,
+      dryRun ? {dryRun: true} : undefined
+    )
   }))
 
   server.registerTool('batch_update_strings', {
     title: 'Batch update strings',
-    description: 'Batch update up to 1000 strings in one request; prefer this over update_string ' +
+    description: 'Batch update strings. Server accepts at most 100 items per request; larger inputs ' +
+      'are automatically split into chunks and sent sequentially. Prefer this over update_string ' +
       'for multiple strings. Requires translator role or above. ' +
       'Changing key/original/context requires manager; marking strings as checked/reviewed or ' +
       'editing checked strings requires reviewer role. Deletion is not exposed.',
@@ -192,8 +202,37 @@ export function registerStringTools(server, client) {
         key: z.string().optional().describe('String key; manager only'),
         original: z.string().optional().describe('Original text; manager only'),
         context: z.string().optional().describe('String context; manager only')
-      })).min(1).max(1000).describe('Strings to update')
+      })).min(1).max(1000).describe('Strings to update'),
+      dryRun
     }
-  }, ({projectId, items}) => callTool(() =>
-    client.put(`/projects/${projectId}/strings`, {op: 'edit', items})))
+  }, ({projectId, items, dryRun}) => callTool(async () => {
+    const chunkSize = 100
+    const chunks = []
+    for (let i = 0; i < items.length; i += chunkSize) {
+      chunks.push(items.slice(i, i + chunkSize))
+    }
+
+    const path = `/projects/${projectId}/strings`
+
+    if (dryRun) {
+      const preview = await client.put(
+        path,
+        {op: 'edit', items: chunks[0]},
+        undefined,
+        {dryRun: true}
+      )
+      return {
+        dryRun: true,
+        totalItems: items.length,
+        chunks: chunks.length,
+        preview
+      }
+    }
+
+    const results = []
+    for (const chunk of chunks) {
+      results.push(await client.put(path, {op: 'edit', items: chunk}))
+    }
+    return {results}
+  }))
 }
