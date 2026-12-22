@@ -79,3 +79,17 @@ test('exits with an error when PARATRANZ_TOKEN is missing', () => {
   assert.equal(result.status, 1)
   assert.match(result.stderr, /PARATRANZ_TOKEN is required/)
 })
+
+test('ApiError carries method and path context', async () => {
+  const client = new ParatranzClient({
+    baseUrl: 'https://example.test/api',
+    token: 'abc',
+    minIntervalMs: 0,
+    fetchImpl: async () => jsonResponse({message: 'nope'}, 401)
+  })
+  await assert.rejects(() => client.get('/projects/1/strings'), err => {
+    assert.match(formatError(err), /GET \/projects\/1\/strings/)
+    assert.match(formatError(err), /sid session/)
+    return true
+  })
+})
