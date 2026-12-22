@@ -1,12 +1,13 @@
 import {ApiError} from './errors.js'
 import {createHash} from 'node:crypto'
-import {chmod, mkdir, readFile, unlink, writeFile} from 'node:fs/promises'
+import {chmod, mkdir, readFile, rename, unlink, writeFile} from 'node:fs/promises'
 import {dirname} from 'node:path'
 
 const DEFAULT_TIMEOUT = 60000
 const DEFAULT_MIN_INTERVAL = 200
 const DEFAULT_SID_TTL = 12 * 60 * 60 * 1000
 const SID_EXPIRY_SKEW = 60 * 1000
+const MAX_RETRY_AFTER_MS = 30 * 1000
 
 // 全局串行队列状态
 let queueTail = Promise.resolve()
@@ -45,11 +46,11 @@ function getRetryAfterMs(headers) {
   if (raw !== null && raw !== undefined && raw !== '') {
     const seconds = Number(raw)
     if (Number.isFinite(seconds) && seconds >= 0) {
-      return seconds * 1000
+      return Math.min(seconds * 1000, MAX_RETRY_AFTER_MS)
     }
     const time = Date.parse(raw)
     if (!Number.isNaN(time)) {
-      return Math.max(0, time - Date.now())
+      return Math.min(Math.max(0, time - Date.now()), MAX_RETRY_AFTER_MS)
     }
   }
   return 2000
@@ -227,13 +228,13 @@ export class ParatranzClient {
     }, this.#minIntervalMs)
   }
 
-  async #handleResponse(response, redirect) {
+  async #handleResponse(response, redirect, context) {
     if (redirect === 'manual' && response.status >= 300 && response.status < 400) {
       return {status: response.status, location: response.headers.get('location')}
     }
 
     if (!response.ok) {
-      throw await this.#parseError(response)
+      throw await this.#parseError(response, context)
     }
 
     if (response.status === 204) {
@@ -247,7 +248,7 @@ export class ParatranzClient {
     return response.text()
   }
 
-  async #parseError(response) {
+  async #parseError(response, context) {
     let payload = null
     try {
       payload = await response.json()
@@ -258,7 +259,9 @@ export class ParatranzClient {
     return new ApiError(message, {
       status: response.status,
       code: payload?.code,
-      requestId: payload?.id
+      requestId: payload?.id,
+      method: context?.method,
+      path: context?.path
     })
   }
 
@@ -317,6 +320,35 @@ export class ParatranzClient {
     return p
   }
 
+  // 多进程并发时，别的进程可能已刷新 sid 并落盘；401 时先重读，
+  // 避免本进程再刷新一遍把对方的 sid 顶掉、互相 401。
+  async #reloadPersistedSession() {
+    if (!this.#sessionPath) {
+      return false
+    }
+    try {
+      const data = JSON.parse(await readFile(this.#sessionPath, 'utf8'))
+      const expiresAt = Number(data?.expiresAt)
+      if (
+        typeof data?.sid === 'string' &&
+        data.sid.length > 0 &&
+        data.sid !== this.#sid &&
+        Number.isFinite(expiresAt) &&
+        data.origin === this.#origin &&
+        data.tokenFingerprint === this.#tokenFingerprint &&
+        Date.now() < expiresAt - SID_EXPIRY_SKEW
+      ) {
+        this.#sid = data.sid
+        this.#sidExpiresAt = expiresAt
+        this.#sidEpoch += 1
+        return true
+      }
+    } catch {
+      // 文件不存在/损坏/正被写入时按未重载处理
+    }
+    return false
+  }
+
   #isSidUsable() {
     return Boolean(this.#sid) &&
       Number.isFinite(this.#sidExpiresAt) &&
@@ -373,7 +405,7 @@ export class ParatranzClient {
 
     const isRedirect = response.status >= 300 && response.status < 400
     if (!response.ok && !isRedirect) {
-      throw await this.#parseError(response)
+      throw await this.#parseError(response, {method: 'GET', path: '/oauth/token'})
     }
 
     const cookieLines = getSetCookieHeaders(response.headers)
@@ -428,22 +460,30 @@ export class ParatranzClient {
     return sid
   }
 
-  async #deletePersistedSession() {
+  async #deletePersistedSession(expectedSid) {
     if (!this.#sessionPath) {
       return
     }
     try {
+      if (expectedSid) {
+        // 别的进程已写入更新的 sid 时不要删它的会话文件
+        const data = JSON.parse(await readFile(this.#sessionPath, 'utf8'))
+        if (data?.sid && data.sid !== expectedSid) {
+          return
+        }
+      }
       await unlink(this.#sessionPath)
     } catch {
-      // 忽略不存在或删除失败
+      // 忽略不存在、损坏或删除失败
     }
   }
 
   async #invalidateSid() {
+    const oldSid = this.#sid
     this.#sid = null
     this.#sidExpiresAt = 0
     this.#sidEpoch += 1
-    await this.#deletePersistedSession()
+    await this.#deletePersistedSession(oldSid)
   }
 
   async #persistSession() {
@@ -463,8 +503,11 @@ export class ParatranzClient {
       if (dir) {
         await mkdir(dir, {recursive: true})
       }
-      await writeFile(this.#sessionPath, data, {mode: 0o600})
-      await chmod(this.#sessionPath, 0o600).catch(() => {})
+      // 原子落盘：先写临时文件再 rename，避免并发进程读到半截 JSON
+      const tmpPath = `${this.#sessionPath}.tmp-${process.pid}-${Date.now()}`
+      await writeFile(tmpPath, data, {mode: 0o600})
+      await chmod(tmpPath, 0o600).catch(() => {})
+      await rename(tmpPath, this.#sessionPath)
     } catch {
       // 落盘失败不影响请求
     }
@@ -536,8 +579,12 @@ export class ParatranzClient {
 
           try {
             if (this.#sidEpoch === sidEpoch) {
-              await this.#invalidateSid()
-              sid = await this.#getSid(true)
+              if (await this.#reloadPersistedSession()) {
+                sid = this.#sid
+              } else {
+                await this.#invalidateSid()
+                sid = await this.#getSid(true)
+              }
             } else {
               sid = await this.#getSid(false)
             }
@@ -552,10 +599,10 @@ export class ParatranzClient {
         if (this.#sidEpoch === sidEpoch) {
           await this.#invalidateSid()
         }
-        return await this.#handleResponse(response, redirect)
+        return await this.#handleResponse(response, redirect, {method: upperMethod, path})
       }
 
-      return await this.#handleResponse(response, redirect)
+      return await this.#handleResponse(response, redirect, {method: upperMethod, path})
     }
   }
 
