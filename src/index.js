@@ -19,7 +19,10 @@ const client = new ParatranzClient({
   token,
   timeoutMs: Number(process.env.PARATRANZ_TIMEOUT_MS) || 60000,
   allowWrite: ['1', 'true'].includes(String(process.env.PARATRANZ_ALLOW_WRITE || '').toLowerCase()),
-  sessionPath: process.env.PARATRANZ_SESSION_PATH || undefined
+  sessionPath: process.env.PARATRANZ_SESSION_PATH || undefined,
+  minIntervalMs: process.env.PARATRANZ_MIN_INTERVAL_MS
+    ? Number(process.env.PARATRANZ_MIN_INTERVAL_MS)
+    : undefined
 })
 
 const server = new McpServer({
