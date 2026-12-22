@@ -65,6 +65,7 @@ test('registers the full tool set', () => {
     'get_mt_suggestion',
     'get_project',
     'get_string',
+    'get_string_context',
     'get_string_terms',
     'get_suggestions',
     'get_task',
@@ -90,6 +91,8 @@ test('registers the full tool set', () => {
     'list_terms',
     'operate_file',
     'operate_task',
+    'project_overview',
+    'qa_check',
     'reply_issue',
     'trigger_project_export',
     'trigger_task_export',
@@ -351,4 +354,93 @@ test('terms attaches compact matched terms to list_strings and get_string', asyn
   const before = client.calls.length
   await server.tools.get('list_strings').handler({projectId: 7})
   assert.equal(client.calls.length, before + 1)
+})
+
+test('qa_check returns compact candidates with counts', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  client.get = async (path, query) => {
+    client.calls.push({path, query})
+    if (path.endsWith('/terms')) {
+      return {results: [{id: 9, term: 'Apple', translation: '苹果'}], pageCount: 1, rowCount: 1}
+    }
+    return {results: [
+      {id: 1, original: 'Apple {name} has 3', translation: '香蕉', stage: 1},
+      {id: 2, original: 'Hello world this is fine', translation: '你好世界这很好', stage: 1},
+      {id: 3, original: 'Untranslated', translation: '', stage: 2}
+    ], pageCount: 1, rowCount: 3}
+  }
+  registerTools(server, client)
+  const data = JSON.parse((await server.tools.get('qa_check')
+    .handler({projectId: 7})).content[0].text)
+  assert.equal(data.counts.candidates, 2)
+  assert.ok(data.candidates[0].issues.includes('placeholder_mismatch'))
+  assert.ok(data.candidates[0].issues.includes('number_mismatch'))
+  assert.ok(data.candidates[0].issues.some(i => i.startsWith('term_not_used:')))
+  assert.ok(data.candidates[0].fp)
+  assert.deepEqual(data.candidates[1].issues, ['empty_translation_stage'])
+})
+
+test('optimistic lock refuses stale expect and strips it from payload', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  client.get = async (path, query) => {
+    client.calls.push({path, query})
+    return {results: [{id: 2, translation: '旧', stage: 1, updatedAt: 't1'}],
+      pageCount: 1, rowCount: 1}
+  }
+  registerTools(server, client)
+  const stale = await server.tools.get('update_string').handler({
+    projectId: 1, stringId: 2, translation: '新', expectTranslation: '别的'})
+  assert.equal(stale.isError, true)
+  assert.match(stale.content[0].text, /optimistic lock conflict/)
+  assert.equal(client.calls.filter(c => c.body).length, 0)
+  const ok = await server.tools.get('batch_update_strings').handler({
+    projectId: 1, items: [{id: 2, translation: '新', expectStage: 1, expectTranslation: '旧'}]})
+  assert.equal(ok.isError, undefined)
+  const put = client.calls.find(c => c.body)
+  assert.deepEqual(put.body.items, [{id: 2, translation: '新'}])
+  assert.equal(JSON.parse(ok.content[0].text).checked, 1)
+})
+
+test('get_string_context returns neighbours marked current', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  client.get = async (path, query) => {
+    client.calls.push({path, query})
+    if (path === '/projects/7/strings/2') return {id: 2, file: {id: 5}}
+    return {results: [1, 2, 3, 4].map(id =>
+      ({id, original: 'o' + id, translation: 't' + id, stage: 1})),
+      pageCount: 1, rowCount: 4}
+  }
+  registerTools(server, client)
+  const data = JSON.parse((await server.tools.get('get_string_context')
+    .handler({projectId: 7, stringId: 2, before: 1, after: 1})).content[0].text)
+  assert.deepEqual(data.context.map(r => r.id), [1, 2, 3])
+  assert.equal(data.context[1].current, true)
+  assert.ok(data.context[1].fp)
+})
+
+test('project_overview aggregates stages tasks and counts', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  client.get = async (path, query) => {
+    client.calls.push({path, query})
+    if (path === '/projects/7') return {name: 'P', source: 'ja', target: 'zh'}
+    if (path.endsWith('/strings')) return {results: [], rowCount: query.stage === 0 ? 5 : 1}
+    if (path.endsWith('/tasks')) return [{id: 1, title: 'T', goal: {translate: 1}}]
+    if (path.endsWith('/terms')) return {results: [], rowCount: 9}
+    if (path.endsWith('/files')) return [{id: 1}, {id: 2}]
+    if (path === '/messages') return {results: [], rowCount: 3}
+    throw new Error(path)
+  }
+  registerTools(server, client)
+  const data = JSON.parse((await server.tools.get('project_overview')
+    .handler({projectId: 7})).content[0].text)
+  assert.equal(data.name, 'P')
+  assert.equal(data.stageCounts[0], 5)
+  assert.equal(data.totalStrings, 11)
+  assert.equal(data.termCount, 9)
+  assert.equal(data.fileCount, 2)
+  assert.equal(data.tasks[0].title, 'T')
 })

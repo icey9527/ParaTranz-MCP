@@ -8,21 +8,21 @@ const dryRun = z.boolean().optional().describe('仅预演，不实际写入')
 
 const MAX_PAGES = 1000
 
-function pageRows(data) {
+export function pageRows(data) {
   if (Array.isArray(data)) return data
   if (Array.isArray(data?.results)) return data.results
   if (Array.isArray(data?.data)) return data.data
   return []
 }
 
-async function fetchAllPages(client, path, pageSize) {
+export async function fetchAllPages(client, path, pageSize, query = {}) {
   const rows = []
   let page = 1
   let pageCount
   let rowCount
   let truncated = false
   while (true) {
-    const data = await client.get(path, {page, pageSize})
+    const data = await client.get(path, {...query, page, pageSize})
     const batch = pageRows(data)
     rows.push(...batch)
     if (Number.isFinite(data?.pageCount)) pageCount = data.pageCount

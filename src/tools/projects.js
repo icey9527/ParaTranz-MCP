@@ -73,4 +73,58 @@ export function registerProjectTools(server, client) {
       projectId: z.number().int().positive().describe('Project ID')
     }
   }, ({projectId}) => callTool(() => client.post(`/projects/${projectId}/artifacts`)))
+
+  server.registerTool('project_overview', {
+    title: 'Project overview',
+    description: 'One-call compact overview: project name/languages, string counts by stage, ' +
+      'task list with goals/deadlines, term count, file count, notification total. ' +
+      'Use first to report what tasks exist before starting work. ' +
+      'Task/notification sections are null when unavailable (feature off / no permission).',
+    inputSchema: {
+      projectId: z.number().int().positive().describe('Project ID')
+    }
+  }, ({projectId}) => callTool(async () => {
+    const project = await client.get(`/projects/${projectId}`)
+    const stages = {}
+    for (const stage of [0, 1, 2, 3, 5, 9, -1]) {
+      const data = await client.get(`/projects/${projectId}/strings`,
+        {stage, page: 1, pageSize: 1})
+      stages[stage] = data?.rowCount ??
+        (Array.isArray(data?.results) ? data.results.length : null)
+    }
+    let tasks = null
+    try {
+      const data = await client.get(`/projects/${projectId}/tasks`, {list: true})
+      const rows = Array.isArray(data) ? data : (data?.results || [])
+      tasks = rows.map(t => ({
+        id: t.id, title: t.title, deadline: t.deadline ?? null,
+        bumped: t.bumped || undefined, goal: t.goal,
+        finished: t.finished ?? t.extra?.finished ?? undefined
+      }))
+    } catch { tasks = null }
+    let termCount = null
+    try {
+      const data = await client.get(`/projects/${projectId}/terms`, {page: 1, pageSize: 1})
+      termCount = data?.rowCount ?? null
+    } catch { termCount = null }
+    let fileCount = null
+    try {
+      const data = await client.get(`/projects/${projectId}/files`, {list: true})
+      fileCount = Array.isArray(data) ? data.length : (data?.rowCount ?? null)
+    } catch { fileCount = null }
+    let notificationTotal = null
+    try {
+      const data = await client.get('/messages', {page: 1, pageSize: 1})
+      notificationTotal = data?.rowCount ?? null
+    } catch { notificationTotal = null }
+    return {
+      projectId,
+      name: project?.name, source: project?.source, target: project?.target,
+      stageCounts: stages,
+      totalStrings: Object.values(stages).every(v => Number.isFinite(v))
+        ? Object.values(stages).reduce((a, b) => a + b, 0) : null,
+      termCount, fileCount, notificationTotal,
+      tasks
+    }
+  }))
 }

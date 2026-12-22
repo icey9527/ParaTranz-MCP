@@ -69,6 +69,10 @@ Strings and translation:
 - `get_suggestions`: translation memory suggestions (serialized by this server)
 - `get_string_terms`: project terms matched in a string; `list_strings` / `get_string` accept opt-in `terms: true` to attach matched terms (compact id/term/translation, default off; list fetches terms once and matches locally, single string uses the terms endpoint)
 - `get_mt_suggestion`: machine translation suggestion (credentials passed per call)
+- `project_overview`: one-call project name/languages, per-stage string counts, tasks, term/file/notification counts
+- `qa_check`: read-only QA candidates (placeholder/number/newline mismatch, same-as-original, length ratio, term translation not used, stage inconsistency), compact paginated, verify manually
+- `get_string_context`: neighbouring strings in the same file (compact, current marked)
+- Strings carry an `fp` fingerprint; `update_string`/`batch_update_strings` accept `expect`/`expectStage`/`expectTranslation` optimistic locks — stale expectations refuse the whole write
 
 Terms:
 

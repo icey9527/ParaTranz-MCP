@@ -77,6 +77,10 @@ yarn test
 - `get_suggestions`：翻译记忆建议（服务端串行队列，避免并发）
 - `get_string_terms`：词条命中的项目术语；`list_strings` / `get_string` 可选 `terms: true` 附带命中的术语（紧凑 id/term/translation，默认关；列表只拉一次术语表本地匹配，单条走术语端点）
 - `get_mt_suggestion`：机器翻译建议（凭据按调用传入）
+- `project_overview`：一次拿项目名/语言、各 stage 词条数、任务列表、术语/文件/通知数；先汇报任务用它
+- `qa_check`：只读 QA 巡检（占位符/数字/换行不一致、同原文、长度比、术语译法未采用、stage 与译文矛盾），只回候选、分页紧凑，需人工确认
+- `get_string_context`：同文件前后邻居词条（紧凑原文/译文/stage/fp），翻译前看上下文
+- `list_strings` / `get_string` / `qa_check` / `get_string_context` 每条带 `fp` 指纹；`update_string` / `batch_update_strings` 可带 `expect`（fp）/ `expectStage` / `expectTranslation` 乐观锁，词条已被改动则整批拒绝不写入
 
 术语：
 
