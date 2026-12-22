@@ -206,6 +206,16 @@ export function registerStringTools(server, client) {
       dryRun
     }
   }, ({projectId, items, dryRun}) => callTool(async () => {
+    const seen = new Set()
+    for (const item of items) {
+      if (seen.has(item.id)) {
+        throw new Error(`duplicate string id in batch: ${item.id}`)
+      }
+      seen.add(item.id)
+      if (Object.keys(item).length < 2) {
+        throw new Error(`batch item ${item.id} has no field to update`)
+      }
+    }
     const chunkSize = 100
     const chunks = []
     for (let i = 0; i < items.length; i += chunkSize) {
@@ -231,7 +241,18 @@ export function registerStringTools(server, client) {
 
     const results = []
     for (const chunk of chunks) {
-      results.push(await client.put(path, {op: 'edit', items: chunk}))
+      try {
+        results.push(await client.put(path, {op: 'edit', items: chunk}))
+      } catch (err) {
+        const done = Math.min(results.length * chunkSize, items.length)
+        throw new Error(
+          `batch_update_strings partially applied: ${results.length}/${chunks.length} chunks ` +
+          `(up to ${done}/${items.length} items) succeeded before chunk ` +
+          `${results.length + 1} failed; do not blindly retry the whole batch. ` +
+          `Cause: ${err?.message || err}`,
+          {cause: err}
+        )
+      }
     }
     return {results}
   }))
