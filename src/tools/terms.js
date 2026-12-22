@@ -44,6 +44,35 @@ function termForms(term) {
     .filter(v => typeof v === 'string' && v.length > 0)
 }
 
+export function createTermMatcher(terms) {
+  const prepared = terms.map(term => ({
+    compact: {id: term.id, term: term.term, translation: term.translation},
+    caseSensitive: Boolean(term?.caseSensitive ?? term?.case_sensitive),
+    forms: termForms(term)
+  })).filter(t => t.forms.length)
+  return original => {
+    if (typeof original !== 'string' || !original) return []
+    const lower = original.toLowerCase()
+    return prepared
+      .filter(t => t.forms.some(f => t.caseSensitive
+        ? original.includes(f)
+        : lower.includes(f.toLowerCase())))
+      .map(t => t.compact)
+  }
+}
+
+export async function attachMatchedTerms(client, projectId, rows) {
+  const {rows: terms} = await fetchAllPages(client, `/projects/${projectId}/terms`, 1000)
+  const match = createTermMatcher(terms)
+  return rows.map(row => ({...row, terms: match(row?.original)}))
+}
+
+export function compactTerms(data) {
+  return pageRows(data).map(term => ({
+    id: term.id, term: term.term, translation: term.translation
+  }))
+}
+
 export function findUnusedTerms(terms, originals) {
   const corpus = originals.filter(v => typeof v === 'string').join('\u0000')
   const lowerCorpus = corpus.toLowerCase()

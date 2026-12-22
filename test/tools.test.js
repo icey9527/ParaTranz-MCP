@@ -319,3 +319,36 @@ test('find_unused_terms matches variants and case sensitivity locally', async ()
   assert.equal(paged.counts.returnedUnused, 1)
   assert.equal(paged.nextOffset, null)
 })
+
+test('includeTerms attaches compact matched terms to list_strings and get_string', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  client.get = async (path, query) => {
+    client.calls.push({path, query})
+    if (path === '/projects/7/strings') {
+      return {results: [{id: 1, original: 'Eat apples'}, {id: 2, original: 'Nothing'}],
+        pageCount: 1, rowCount: 2}
+    }
+    if (path === '/projects/7/terms') {
+      return {results: [{id: 9, term: 'Apple', translation: '苹果', variants: ['apples'],
+        note: 'dropped'}], pageCount: 1, rowCount: 1}
+    }
+    if (path === '/projects/7/strings/1') return {id: 1, original: 'Eat apples'}
+    if (path === '/projects/7/strings/1/terms') {
+      return [{id: 9, term: 'Apple', translation: '苹果', note: 'dropped'}]
+    }
+    throw new Error(path)
+  }
+  registerTools(server, client)
+  const list = JSON.parse((await server.tools.get('list_strings')
+    .handler({projectId: 7, includeTerms: true})).content[0].text)
+  assert.deepEqual(list.results[0].terms, [{id: 9, term: 'Apple', translation: '苹果'}])
+  assert.deepEqual(list.results[1].terms, [])
+  const one = JSON.parse((await server.tools.get('get_string')
+    .handler({projectId: 7, stringId: 1, includeTerms: true})).content[0].text)
+  assert.deepEqual(one.terms, [{id: 9, term: 'Apple', translation: '苹果'}])
+  // default off: no terms fetch
+  const before = client.calls.length
+  await server.tools.get('list_strings').handler({projectId: 7})
+  assert.equal(client.calls.length, before + 1)
+})

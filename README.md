@@ -75,7 +75,7 @@ yarn test
 - `get_string`：词条详情（含历史与评论）
 - `list_history`：项目历史（词条/术语/导入/评论，时间参数为 begin/end）
 - `get_suggestions`：翻译记忆建议（服务端串行队列，避免并发）
-- `get_string_terms`：词条命中的项目术语
+- `get_string_terms`：词条命中的项目术语；`list_strings` / `get_string` 可选 `includeTerms: true` 附带命中的术语（紧凑 id/term/translation，默认关；列表只拉一次术语表本地匹配，单条走术语端点）
 - `get_mt_suggestion`：机器翻译建议（凭据按调用传入）
 
 术语：

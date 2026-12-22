@@ -67,7 +67,7 @@ Strings and translation:
 - `get_string`: string details with history and comments
 - `list_history`: project history (strings/terms/imports/comments, time range uses begin/end)
 - `get_suggestions`: translation memory suggestions (serialized by this server)
-- `get_string_terms`: project terms matched in a string
+- `get_string_terms`: project terms matched in a string; `list_strings` / `get_string` accept opt-in `includeTerms: true` to attach matched terms (compact id/term/translation, default off; list fetches terms once and matches locally, single string uses the terms endpoint)
 - `get_mt_suggestion`: machine translation suggestion (credentials passed per call)
 
 Terms:
