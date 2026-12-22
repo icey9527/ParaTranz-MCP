@@ -252,3 +252,33 @@ test('create_term and update_term pass variants through', async () => {
   assert.equal(client.calls[1].path, '/projects/7/terms/42')
   assert.deepEqual(client.calls[1].body.variants, ['apples', 'Apple'])
 })
+
+test('batch_update_strings rejects duplicates and empty items', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  registerTools(server, client)
+  const handler = server.tools.get('batch_update_strings').handler
+  const dup = await handler({projectId: 1, items: [{id: 2, stage: 1}, {id: 2, stage: 2}]})
+  assert.equal(dup.isError, true)
+  assert.match(dup.content[0].text, /duplicate string id/)
+  const empty = await handler({projectId: 1, items: [{id: 3}]})
+  assert.equal(empty.isError, true)
+  assert.match(empty.content[0].text, /no field to update/)
+  assert.equal(client.calls.length, 0)
+})
+
+test('batch_update_strings reports partial application', async () => {
+  const server = createFakeServer()
+  let calls = 0
+  const client = createFakeClient()
+  client.put = async () => {
+    calls += 1
+    if (calls === 2) throw new Error('boom')
+    return {ok: true}
+  }
+  registerTools(server, client)
+  const items = Array.from({length: 101}, (_, i) => ({id: i + 1, stage: 1}))
+  const result = await server.tools.get('batch_update_strings').handler({projectId: 1, items})
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /partially applied: 1\/2 chunks/)
+})
