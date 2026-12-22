@@ -80,7 +80,7 @@ yarn test
 
 术语：
 
-- `list_terms` / `get_term` / `list_term_history`
+- `list_terms` / `get_term` / `list_term_history` / `find_unused_terms`（分页拉全部术语与词条原文、本地按变体与大小写敏感标记匹配，报未命中术语及扫描计数）
 
 任务：
 

@@ -53,6 +53,7 @@ test('registers the full tool set', () => {
     'create_term',
     'delete_comment',
     'delete_term',
+    'find_unused_terms',
     'get_announcement',
     'get_artifact_link',
     'get_file',
@@ -281,4 +282,40 @@ test('batch_update_strings reports partial application', async () => {
   const result = await server.tools.get('batch_update_strings').handler({projectId: 1, items})
   assert.equal(result.isError, true)
   assert.match(result.content[0].text, /partially applied: 1\/2 chunks/)
+})
+
+test('find_unused_terms matches variants and case sensitivity locally', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  const terms = [
+    {id: 1, term: 'Apple', translation: '苹果', variants: ['apples']},
+    {id: 2, term: 'Banana', translation: '香蕉', caseSensitive: true},
+    {id: 3, term: 'Cherry', translation: '樱桃', variants: ['cherries']},
+    {id: 4, term: 'Date', translation: '枣'}
+  ]
+  client.get = async (path, query) => {
+    client.calls.push({path, query})
+    if (path.endsWith('/terms')) {
+      return {results: query.page === 1 ? terms.slice(0, 3) : terms.slice(3),
+        pageCount: 2, rowCount: 4}
+    }
+    return {results: [{original: 'I ate apples and banana today.'}], pageCount: 1, rowCount: 1}
+  }
+  registerTools(server, client)
+  const result = await server.tools.get('find_unused_terms').handler({projectId: 7, pageSize: 3})
+  assert.equal(result.isError, undefined)
+  const data = JSON.parse(result.content[0].text)
+  // Apple hit via variant (case-insensitive), Banana missed (case-sensitive),
+  // Cherry/Date absent.
+  assert.deepEqual(data.unusedTerms.map(t => t.id), [2, 3, 4])
+  assert.equal(data.complete, true)
+  assert.deepEqual(data.scanned, {terms: 4, strings: 1, termPages: 2, stringPages: 1,
+    reportedTermCount: 4, reportedStringCount: 1})
+  assert.equal(data.counts.usedTerms, 1)
+  assert.equal(client.calls.length, 3)
+  const paged = JSON.parse((await server.tools.get('find_unused_terms')
+    .handler({projectId: 7, pageSize: 3, limit: 2, offset: 2})).content[0].text)
+  assert.deepEqual(paged.unusedTerms, [{id: 4, term: 'Date', translation: '枣'}])
+  assert.equal(paged.counts.returnedUnused, 1)
+  assert.equal(paged.nextOffset, null)
 })

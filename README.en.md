@@ -72,7 +72,7 @@ Strings and translation:
 
 Terms:
 
-- `list_terms` / `get_term` / `list_term_history`
+- `list_terms` / `get_term` / `list_term_history` / `find_unused_terms` (pages through all terms and string originals, matches locally incl. variants and caseSensitive, reports unused terms with scanned counts)
 
 Tasks:
 

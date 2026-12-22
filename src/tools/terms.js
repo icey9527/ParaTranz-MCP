@@ -6,6 +6,56 @@ const pos = z.enum(['noun', 'verb', 'adj', 'adv']).optional().describe('Part of 
 const variants = z.array(z.string()).optional().describe('Other forms of the term')
 const dryRun = z.boolean().optional().describe('仅预演，不实际写入')
 
+const MAX_PAGES = 1000
+
+function pageRows(data) {
+  if (Array.isArray(data)) return data
+  if (Array.isArray(data?.results)) return data.results
+  if (Array.isArray(data?.data)) return data.data
+  return []
+}
+
+async function fetchAllPages(client, path, pageSize) {
+  const rows = []
+  let page = 1
+  let pageCount
+  let rowCount
+  let truncated = false
+  while (true) {
+    const data = await client.get(path, {page, pageSize})
+    const batch = pageRows(data)
+    rows.push(...batch)
+    if (Number.isFinite(data?.pageCount)) pageCount = data.pageCount
+    if (Number.isFinite(data?.rowCount)) rowCount = data.rowCount
+    const done = batch.length === 0 ||
+      (pageCount !== undefined ? page >= pageCount : batch.length < pageSize)
+    if (done) break
+    if (page >= MAX_PAGES) { truncated = true; break }
+    page += 1
+  }
+  return {rows, pages: page, pageCount, rowCount, truncated}
+}
+
+function termForms(term) {
+  const variants = Array.isArray(term?.variants)
+    ? term.variants
+    : (typeof term?.variants === 'string' && term.variants ? [term.variants] : [])
+  return [term?.term, ...variants]
+    .filter(v => typeof v === 'string' && v.length > 0)
+}
+
+export function findUnusedTerms(terms, originals) {
+  const corpus = originals.filter(v => typeof v === 'string').join('\u0000')
+  const lowerCorpus = corpus.toLowerCase()
+  return terms.filter(term => {
+    const caseSensitive = Boolean(term?.caseSensitive ?? term?.case_sensitive)
+    const haystack = caseSensitive ? corpus : lowerCorpus
+    return !termForms(term).some(form =>
+      haystack.includes(caseSensitive ? form : form.toLowerCase()))
+  })
+}
+
+
 export function registerTermTools(server, client) {
   server.registerTool('list_terms', {
     title: 'List terms',
@@ -85,6 +135,56 @@ export function registerTermTools(server, client) {
   }, ({projectId, termId, dryRun}) => callTool(() =>
     client.delete(`/projects/${projectId}/terms/${termId}`, undefined,
       dryRun ? {dryRun: true} : undefined)))
+
+
+  server.registerTool('find_unused_terms', {
+    title: 'Find unused terms',
+    description: 'Find project terms (including variants) that do not appear in any string ' +
+      'original. Fetches all terms and string originals page by page and matches locally ' +
+      'honouring each term caseSensitive flag, instead of one request per string. ' +
+      'Reports scanned counts; complete=false means a safety page cap was hit and the ' +
+      'unused list is not authoritative.',
+    inputSchema: {
+      projectId,
+      pageSize: z.number().int().min(1).max(1000).optional()
+        .describe('Fetch page size for terms and strings, default 1000'),
+      limit: z.number().int().min(1).max(500).optional()
+        .describe('Max unused terms returned, default 50; counts still cover all'),
+      offset: z.number().int().min(0).optional()
+        .describe('Skip this many unused terms, default 0; page with limit')
+    }
+  }, ({projectId, pageSize = 1000, limit = 50, offset = 0}) => callTool(async () => {
+    const termsPage = await fetchAllPages(client, `/projects/${projectId}/terms`, pageSize)
+    const stringsPage = await fetchAllPages(client, `/projects/${projectId}/strings`, pageSize)
+    const originals = stringsPage.rows.map(row => row?.original)
+    const unused = findUnusedTerms(termsPage.rows, originals)
+    const complete = !termsPage.truncated && !stringsPage.truncated
+    return {
+      projectId,
+      complete,
+      scanned: {
+        terms: termsPage.rows.length,
+        strings: stringsPage.rows.length,
+        termPages: termsPage.pages,
+        stringPages: stringsPage.pages,
+        reportedTermCount: termsPage.rowCount,
+        reportedStringCount: stringsPage.rowCount
+      },
+      counts: {
+        totalTerms: termsPage.rows.length,
+        usedTerms: termsPage.rows.length - unused.length,
+        unusedTerms: unused.length,
+        returnedUnused: Math.max(0, Math.min(unused.length - offset, limit))
+      },
+      truncated: offset + limit < unused.length,
+      nextOffset: offset + limit < unused.length ? offset + limit : null,
+      unusedTerms: unused.slice(offset, offset + limit).map(term => ({
+        id: term.id,
+        term: term.term,
+        translation: term.translation
+      }))
+    }
+  }))
 
   server.registerTool('import_terms', {
     title: 'Import terms',
