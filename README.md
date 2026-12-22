@@ -16,6 +16,9 @@ ParaTranz 的 MCP（Model Context Protocol）服务器，通过 stdio 运行，�
 | `PARATRANZ_TOKEN` | 是 | - | ParaTranz API Token |
 | `PARATRANZ_API_BASE` | 否 | `https://paratranz.cn/api` | API 地址（本地开发可指向 `http://localhost:3002/api`） |
 | `PARATRANZ_TIMEOUT_MS` | 否 | `60000` | 单次请求超时（毫秒） |
+| `PARATRANZ_ALLOW_WRITE` | 否 | 关 | `1`/`true` 才允许写操作 |
+| `PARATRANZ_SESSION_PATH` | 否 | 无 | sid 会话缓存文件；多进程共用同一路径可减少并发刷新 |
+| `PARATRANZ_MIN_INTERVAL_MS` | 否 | `200` | 请求最小间隔（毫秒），全部请求串行 |
 
 ## 客户端配置示例
 
@@ -132,4 +135,5 @@ yarn test
 - 新增工具：`list_comments` / `add_comment` / `delete_comment`（词条评论读写，`type=text`；官方 OpenAPI 未公开评论接口，术语评论无已证实的类型值，不要臆测 `type=term`）、`list_notifications`（站内通知）、`delete_term`（删除术语，支持 `dryRun`）。
 - `update_string` 改走集合路径（单条路径回 200 但不生效）；`batch_update_strings` 自动按 100 条分块。
 - 写安全门：默认不允许写，设置环境变量 `PARATRANZ_ALLOW_WRITE=1` 才开启；写工具支持 `dryRun` 预演。
-- 可选 `PARATRANZ_SESSION_PATH`：sid 会话缓存文件路径。
+- 可选 `PARATRANZ_SESSION_PATH`：sid 会话缓存文件路径。多个 MCP 进程（如子代理并发）务必共用同一路径：401 时会先重读别人刷新落盘的 sid 再决定是否自己刷新，会话文件原子写入；即便如此也尽量避免多进程同时写。
+- 全部请求经全局串行队列（默认最小间隔 200ms，`PARATRANZ_MIN_INTERVAL_MS` 可调）；429 按 Retry-After 重试一次（上限 30 秒）。
