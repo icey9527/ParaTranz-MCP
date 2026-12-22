@@ -320,7 +320,7 @@ test('find_unused_terms matches variants and case sensitivity locally', async ()
   assert.equal(paged.nextOffset, null)
 })
 
-test('includeTerms attaches compact matched terms to list_strings and get_string', async () => {
+test('terms attaches compact matched terms to list_strings and get_string', async () => {
   const server = createFakeServer()
   const client = createFakeClient()
   client.get = async (path, query) => {
@@ -341,11 +341,11 @@ test('includeTerms attaches compact matched terms to list_strings and get_string
   }
   registerTools(server, client)
   const list = JSON.parse((await server.tools.get('list_strings')
-    .handler({projectId: 7, includeTerms: true})).content[0].text)
+    .handler({projectId: 7, terms: true})).content[0].text)
   assert.deepEqual(list.results[0].terms, [{id: 9, term: 'Apple', translation: '苹果'}])
   assert.deepEqual(list.results[1].terms, [])
   const one = JSON.parse((await server.tools.get('get_string')
-    .handler({projectId: 7, stringId: 1, includeTerms: true})).content[0].text)
+    .handler({projectId: 7, stringId: 1, terms: true})).content[0].text)
   assert.deepEqual(one.terms, [{id: 9, term: 'Apple', translation: '苹果'}])
   // default off: no terms fetch
   const before = client.calls.length

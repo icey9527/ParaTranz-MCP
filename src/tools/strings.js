@@ -7,7 +7,7 @@ const projectId = z.number().int().positive().describe('Project ID')
 const stringId = z.number().int().positive().describe('String ID')
 const idList = description => z.array(z.number().int().positive()).optional().describe(description)
 const dryRun = z.boolean().optional().describe('仅预演，不实际写入')
-const includeTerms = z.boolean().optional().describe(
+const terms = z.boolean().optional().describe(
   'Attach matched project terms (compact id/term/translation) to each string; ' +
   'opt-in, default off. list_strings fetches terms once and matches locally; ' +
   'get_string uses the per-string terms endpoint.')
@@ -52,12 +52,12 @@ export function registerStringTools(server, client) {
       wordsLt: z.number().int().optional().describe('Only strings with word count < this value'),
       lengthGt: z.union([z.boolean(), z.literal('char')]).optional()
         .describe('Only strings whose translation is longer than the original; "char" compares characters'),
-      includeTerms,
+      terms,
       filters: z.record(z.string(), z.string()).optional()
         .describe(`Field-operator filters, e.g. {"key@=": "ui.", "translation~=": "^[A-Z]"}. ${FILTER_OPERATORS}`)
     }
   }, ({projectId, detailed, excludeUid, fileLabelExclude, translateByExclude, editByExclude, reviewByExclude,
-    wordsLt, lengthGt, filters, includeTerms, ...rest}) => callTool(async () => {
+    wordsLt, lengthGt, filters, terms, ...rest}) => callTool(async () => {
     const query = {...rest, ...filters}
     if (detailed) {
       query.detailed = 1
@@ -84,7 +84,7 @@ export function registerStringTools(server, client) {
       query.lengthGt = lengthGt === 'char' ? 'char' : '1'
     }
     const data = await client.get(`/projects/${projectId}/strings`, query)
-    if (!includeTerms) return data
+    if (!terms) return data
     if (Array.isArray(data)) return attachMatchedTerms(client, projectId, data)
     if (Array.isArray(data?.results)) {
       return {...data, results: await attachMatchedTerms(client, projectId, data.results)}
@@ -95,13 +95,13 @@ export function registerStringTools(server, client) {
   server.registerTool('get_string', {
     title: 'Get string',
     description: 'Get a single string with file details, history and comments. ' +
-      'includeTerms attaches matched terms via the per-string terms endpoint.',
-    inputSchema: {projectId, stringId, includeTerms}
-  }, ({projectId, stringId, includeTerms}) => callTool(async () => {
+      'terms:true attaches matched terms via the per-string terms endpoint.',
+    inputSchema: {projectId, stringId, terms}
+  }, ({projectId, stringId, terms}) => callTool(async () => {
     const data = await client.get(`/projects/${projectId}/strings/${stringId}`)
-    if (!includeTerms) return data
-    const terms = await client.get(`/projects/${projectId}/strings/${stringId}/terms`)
-    return {...data, terms: compactTerms(terms)}
+    if (!terms) return data
+    const matched = await client.get(`/projects/${projectId}/strings/${stringId}/terms`)
+    return {...data, terms: compactTerms(matched)}
   }))
 
   server.registerTool('list_history', {
