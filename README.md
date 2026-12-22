@@ -133,11 +133,25 @@ yarn test
 
 [MIT](./LICENSE)
 
-## Fork 增强（icey9527）
+## Fork 增强（icey9527，相对上游 paratranz/mcp）
 
-- 写操作自动用 Token 换 sid 会话署名（只带 Cookie，不带 Authorization），编辑记录会署名，不再是匿名导入。
-- 新增工具：`list_comments` / `add_comment` / `delete_comment`（词条评论读写，`type=text`；官方 OpenAPI 未公开评论接口，术语评论无已证实的类型值，不要臆测 `type=term`）、`list_notifications`（站内通知）、`delete_term`（删除术语，支持 `dryRun`）。
-- `update_string` 改走集合路径（单条路径回 200 但不生效）；`batch_update_strings` 自动按 100 条分块。
-- 写安全门：默认不允许写，设置环境变量 `PARATRANZ_ALLOW_WRITE=1` 才开启；写工具支持 `dryRun` 预演。
-- 可选 `PARATRANZ_SESSION_PATH`：sid 会话缓存文件路径。多个 MCP 进程（如子代理并发）务必共用同一路径：401 时会先重读别人刷新落盘的 sid 再决定是否自己刷新，会话文件原子写入；即便如此也尽量避免多进程同时写。
-- 全部请求经全局串行队列（默认最小间隔 200ms，`PARATRANZ_MIN_INTERVAL_MS` 可调）；429 按 Retry-After 重试一次（上限 30 秒）。
+### 署名与安全
+- 写操作自动用 Token 换 sid 会话署名（只带 Cookie，不带 Authorization），编辑记录署名，不再匿名导入。
+- 写安全门：默认禁止写，`PARATRANZ_ALLOW_WRITE=1` 才开启；主要写工具支持 `dryRun` 预演。
+- `PARATRANZ_SESSION_PATH` 会话缓存：多进程共用同一路径，401 先重读别人刷新的 sid，原子写入，缓解子代理并发 401。
+- 全局串行队列，`PARATRANZ_MIN_INTERVAL_MS` 可调间隔（默认 200ms）；429 按 Retry-After 重试一次，上限 30 秒。
+- 错误带 method/path，401 区分 token/sid；返回紧凑 JSON 省上下文。
+
+### 新增工具
+- 评论：`list_comments` / `add_comment` / `delete_comment`（词条评论；术语评论无已证实接口，未臆造）。
+- `list_notifications`：站内通知。
+- `delete_term`：删除术语（创建者/管理员，支持 dryRun）；术语创建/更新支持 `variants` 变体。
+- `find_unused_terms`：批量扫全部术语与词条原文，报未命中术语，分页紧凑返回。
+- `project_overview`：一次看项目语言、各状态词条数、任务、术语/文件/通知数。
+- `qa_check`：只读巡检占位符/数字/换行/术语译法等，只回候选。
+- `get_string_context`：看同文件前后邻居词条。
+
+### 词条增强
+- `list_strings` / `get_string` 可带 `terms:true` 附命中术语，翻译时直接按术语译。
+- 乐观锁：词条带 `fp` 指纹，更新可带 `expect`，别人改过则拒绝，防覆盖。
+- `update_string` 改走生效的集合路径；批量自动分块，重复/空条目拒绝，失败报进度防整批重发。
