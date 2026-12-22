@@ -1,7 +1,8 @@
 import {z} from 'zod'
 import {callTool} from './helpers.js'
 
-const commentType = z.string().optional().describe('评论类型，默认 text')
+const commentType = z.string().optional().describe('评论类型，默认 text（词条评论）；' +
+  'ParaTranz 官方 OpenAPI 未公开评论接口，术语评论类型值未经实测，不要臆测传 term')
 const dryRun = z.boolean().optional().describe('仅预演，不实际写入')
 
 export function registerCommentTools(server, client) {
@@ -57,7 +58,8 @@ export function registerCommentTools(server, client) {
 
   server.registerTool('add_comment', {
     title: 'Add comment',
-    description: 'Add a comment to a string or term entry. Requires login.',
+    description: 'Add a comment to a string entry (type=text, tid=string ID). Requires login. ' +
+      'Term comments are not a documented ParaTranz API; do not assume type=term works.',
     inputSchema: {
       tid: z.number().int().positive().describe('词条 ID'),
       content: z.string().describe('评论内容'),

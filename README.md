@@ -94,12 +94,12 @@ yarn test
 - 文件：`operate_file`（目录重命名 renameFolder / 文件合并 mergeFiles）
 - 词条：`update_string`、`batch_update_strings`（单次最多 1000 条；多条更新优先走 batch；删除不暴露）
 - 翻译导入：`import_file_translation`（items JSON 模式或本地文件 multipart）
-- 术语：`create_term`、`update_term`、`import_terms`（JSON/CSV，可选 overwrite）
+- 术语：`create_term`、`update_term`（均支持 `variants` 变体）、`delete_term`（仅创建者/管理员，支持 `dryRun` 预演）、`import_terms`（JSON/CSV，可选 overwrite）
 - 任务：`create_task`、`update_task`、`operate_task`、`update_task_strings`、`trigger_task_export`
 - 项目导出：`trigger_project_export`
 - 讨论：`create_issue`、`reply_issue`
 
-写操作按项目角色校验：文件/翻译导入/任务/标签写需管理员，词条写入需翻译者以上，术语创建需成员。删除类操作与站内专用接口（加入口令、测试题库）不会暴露。
+写操作按项目角色校验：文件/翻译导入/任务/标签写需管理员，词条写入需翻译者以上，术语创建需成员，术语删除仅创建者/管理员。词条删除与站内专用接口（加入口令、测试题库）不会暴露。
 
 ## 发布
 
@@ -129,7 +129,7 @@ yarn test
 ## Fork 增强（icey9527）
 
 - 写操作自动用 Token 换 sid 会话署名（只带 Cookie，不带 Authorization），编辑记录会署名，不再是匿名导入。
-- 新增工具：`list_comments` / `add_comment` / `delete_comment`（词条评论读写）、`list_notifications`（站内通知）。
+- 新增工具：`list_comments` / `add_comment` / `delete_comment`（词条评论读写，`type=text`；官方 OpenAPI 未公开评论接口，术语评论无已证实的类型值，不要臆测 `type=term`）、`list_notifications`（站内通知）、`delete_term`（删除术语，支持 `dryRun`）。
 - `update_string` 改走集合路径（单条路径回 200 但不生效）；`batch_update_strings` 自动按 100 条分块。
 - 写安全门：默认不允许写，设置环境变量 `PARATRANZ_ALLOW_WRITE=1` 才开启；写工具支持 `dryRun` 预演。
 - 可选 `PARATRANZ_SESSION_PATH`：sid 会话缓存文件路径。

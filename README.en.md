@@ -89,12 +89,12 @@ Collaboration:
 - Files: `operate_file` (folder rename via renameFolder, file merge via mergeFiles)
 - Strings: `update_string`, `batch_update_strings` (up to 1000 per call; prefer batch for multiple updates; deletion is not exposed)
 - Translation import: `import_file_translation` (JSON items or multipart file)
-- Terms: `create_term`, `update_term`, `import_terms` (JSON/CSV, optional overwrite)
+- Terms: `create_term`, `update_term` (both support `variants`), `delete_term` (creator/manager only, supports `dryRun`), `import_terms` (JSON/CSV, optional overwrite)
 - Tasks: `create_task`, `update_task`, `operate_task`, `update_task_strings`, `trigger_task_export`
 - Project export: `trigger_project_export`
 - Discussions: `create_issue`, `reply_issue`
 
-Write operations check project roles: file writes, translation imports, tasks and file labels require manager; string writes require translator or above; term creation requires project membership. Destructive operations and site-internal endpoints (join password, application tests) are not exposed.
+Write operations check project roles: file writes, translation imports, tasks and file labels require manager; string writes require translator or above; term creation requires project membership. String deletion and site-internal endpoints (join password, application tests) are not exposed.
 
 ## Publishing
 

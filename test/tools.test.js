@@ -28,6 +28,14 @@ function createFakeClient() {
     put: async (path, body) => {
       calls.push({path, body})
       return {ok: true}
+    },
+    post: async (path, body, query, options) => {
+      calls.push({method: 'POST', path, body, query, options})
+      return {ok: true}
+    },
+    delete: async (path, query, options) => {
+      calls.push({method: 'DELETE', path, query, options})
+      return {ok: true}
     }
   }
   return client
@@ -44,6 +52,7 @@ test('registers the full tool set', () => {
     'create_task',
     'create_term',
     'delete_comment',
+    'delete_term',
     'get_announcement',
     'get_artifact_link',
     'get_file',
@@ -193,4 +202,53 @@ test('operate_file maps both operations to PUT /files', async () => {
   assert.match(wrongSource.content[0].text, /directory prefixes/)
 
   assert.equal(client.calls.length, 2)
+})
+
+test('delete_term maps to DELETE term endpoint with dryRun passthrough', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  registerTools(server, client)
+
+  const preview = await server.tools.get('delete_term').handler({
+    projectId: 7,
+    termId: 42,
+    dryRun: true
+  })
+  assert.equal(preview.isError, undefined)
+  assert.deepEqual(client.calls[0], {
+    method: 'DELETE',
+    path: '/projects/7/terms/42',
+    query: undefined,
+    options: {dryRun: true}
+  })
+
+  const real = await server.tools.get('delete_term').handler({projectId: 7, termId: 42})
+  assert.equal(real.isError, undefined)
+  assert.equal(client.calls[1].options, undefined)
+})
+
+test('create_term and update_term pass variants through', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  registerTools(server, client)
+
+  await server.tools.get('create_term').handler({
+    projectId: 7,
+    term: 'apple',
+    translation: '苹果',
+    variants: ['apples']
+  })
+  assert.equal(client.calls[0].method, 'POST')
+  assert.equal(client.calls[0].path, '/projects/7/terms')
+  assert.deepEqual(client.calls[0].body.variants, ['apples'])
+
+  await server.tools.get('update_term').handler({
+    projectId: 7,
+    termId: 42,
+    term: 'apple',
+    translation: '苹果',
+    variants: ['apples', 'Apple']
+  })
+  assert.equal(client.calls[1].path, '/projects/7/terms/42')
+  assert.deepEqual(client.calls[1].body.variants, ['apples', 'Apple'])
 })
