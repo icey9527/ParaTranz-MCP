@@ -5,7 +5,7 @@ import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js'
 import {ParatranzClient} from './client.js'
 import {registerTools} from './tools/index.js'
 
-const VERSION = '0.1.0'
+const VERSION = '0.3.0'
 const DEFAULT_BASE_URL = 'https://paratranz.cn/api'
 
 const token = process.env.PARATRANZ_TOKEN
