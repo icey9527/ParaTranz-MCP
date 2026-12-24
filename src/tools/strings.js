@@ -115,7 +115,7 @@ export function registerStringTools(server, client) {
     inputSchema: {
       projectId,
       stringId,
-      scope: z.enum(['self', 'my', 'all']).optional().describe('Source scope, default self'),
+      scope: z.enum(['self', 'my']).optional().describe('Source scope: self (current project, default) or my (projects I joined)'),
       rate: z.number().int().min(0).max(100).optional().describe('Minimum match rate (0-100), default 70'),
       ignore: z.string().optional().describe('Project IDs to ignore, separated by non-digit characters'),
       force: z.boolean().optional().describe('Bypass caches, for troubleshooting only')

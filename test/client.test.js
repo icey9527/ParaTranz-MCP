@@ -21,7 +21,7 @@ test('builds repeated query params, auth header and parses JSON', async () => {
     }
   })
 
-  const data = await client.get('/strings', {file: [1, 2], stage: 1, skip: undefined})
+  const data = await client.get('/strings', {file: [1, 2], stage: 1, skip: undefined, force: false})
 
   assert.deepEqual(data, {ok: true})
   const url = new URL(captured.url)
@@ -29,6 +29,7 @@ test('builds repeated query params, auth header and parses JSON', async () => {
   assert.deepEqual(url.searchParams.getAll('file'), ['1', '2'])
   assert.equal(url.searchParams.get('stage'), '1')
   assert.equal(url.searchParams.has('skip'), false)
+  assert.equal(url.searchParams.has('force'), false)
   assert.equal(captured.init.headers.Authorization, 'Bearer abc')
 })
 

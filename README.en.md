@@ -51,15 +51,15 @@ yarn test
 
 Projects and files:
 
-- `list_projects`: list projects (game/uid/stage/source/target/filter)
-- `get_project`: project details
+- `list_projects`: list projects (game/uid/stage/source/target/filter/archived; archived projects are hidden by default)
+- `get_project`: project details (including effective limits and archive status)
 - `list_files` / `get_file`: file list and metadata
 - `get_file_strings`: all strings of a file (may be large)
 - `get_file_content`: archived original content, by revision or string
 - `list_file_revisions`: file upload/import/delete history
 - `list_file_labels`: file labels
 - `list_jobs` / `get_job`: export jobs and polling
-- `get_latest_artifact` / `get_artifact_link`: latest export artifact and signed download URL
+- `list_artifacts` / `get_latest_artifact` / `get_artifact_link`: build history, latest export artifact and signed download URL (pass `id` for a specific historical artifact)
 
 Strings and translation:
 
@@ -86,15 +86,15 @@ Collaboration:
 
 ### Write
 
-- Files: `operate_file` (folder rename via renameFolder, file merge via mergeFiles)
+- Files: `operate_file` (folder rename via renameFolder, file merge via mergeFiles), `sync_file_stats` (recalculate file and task progress from string data)
 - Strings: `update_string`, `batch_update_strings` (up to 1000 per call; prefer batch for multiple updates; deletion is not exposed)
-- Translation import: `import_file_translation` (JSON items or multipart file)
+- Translation import: `import_file_translation` (JSON items or multipart file; `hash` is recorded only, duplicate imports are no longer skipped)
 - Terms: `create_term`, `update_term`, `import_terms` (JSON/CSV, optional overwrite)
 - Tasks: `create_task`, `update_task`, `operate_task`, `update_task_strings`, `trigger_task_export`
-- Project export: `trigger_project_export`
+- Project: `archive_project` / `unarchive_project` (make read-only / restore writes), `trigger_project_export`
 - Discussions: `create_issue`, `reply_issue`
 
-Write operations check project roles: file writes, translation imports, tasks and file labels require manager; string writes require translator or above; term creation requires project membership. Destructive operations and site-internal endpoints (join password, application tests) are not exposed.
+Write operations check project roles: file writes, translation imports, tasks and file labels require manager; string writes require translator or above; term creation requires project membership. Archived projects are read-only and reject writes with 403 until unarchived. Destructive operations and site-internal endpoints (join password, application tests) are not exposed.
 
 ## Publishing
 

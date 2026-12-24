@@ -75,7 +75,8 @@ export function registerTermTools(server, client) {
   server.registerTool('import_terms', {
     title: 'Import terms',
     description: 'Import terms from a local JSON or CSV file. Requires manager role or above. ' +
-      'Existing terms are updated; set overwrite to delete terms missing from the imported file.',
+      'Existing terms are updated; set overwrite to delete terms missing from the imported file. ' +
+      'Fails when the project reached its term limit.',
     inputSchema: {
       projectId,
       filePath: z.string().describe('Local path of a .json or .csv file'),

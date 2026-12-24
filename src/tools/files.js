@@ -67,15 +67,43 @@ export function registerFileTools(server, client) {
     inputSchema: {projectId}
   }, ({projectId}) => callTool(() => client.get(`/projects/${projectId}/artifacts/latest`)))
 
+  server.registerTool('list_artifacts', {
+    title: 'List artifacts',
+    description: 'List build history (export artifacts) of a project, newest first. ' +
+      'Requires manager role or above. Pass an artifact id to get_artifact_link to download it.',
+    inputSchema: {
+      projectId,
+      page,
+      pageSize
+    }
+  }, ({projectId, ...query}) => callTool(() => client.get(`/projects/${projectId}/artifacts`, query)))
+
   server.registerTool('get_artifact_link', {
     title: 'Get artifact download link',
-    description: 'Resolve the signed download URL of the latest project export archive. ' +
-      'Returns a URL, not the binary file.',
-    inputSchema: {projectId}
-  }, ({projectId}) => callTool(async () => {
-    const result = await client.getRedirect(`/projects/${projectId}/artifacts/download`)
+    description: 'Resolve the signed download URL of the latest project export archive, or a ' +
+      'specific build history artifact when id is provided. Returns a URL, not the binary file.',
+    inputSchema: {
+      projectId,
+      id: z.number().int().positive().optional().describe('Artifact ID from list_artifacts; omit for the latest')
+    }
+  }, ({projectId, id}) => callTool(async () => {
+    const result = await client.getRedirect(
+      `/projects/${projectId}/artifacts/download`,
+      id === undefined ? undefined : {id}
+    )
     return result.location || result
   }))
+
+  server.registerTool('sync_file_stats', {
+    title: 'Sync file stats',
+    description: 'Recalculate a file\'s (and its tasks\') string counts and translate/check/review ' +
+      'progress from actual string data to fix stale progress. Requires manager role or above.',
+    inputSchema: {
+      projectId,
+      fileId: z.number().int().positive().describe('File ID')
+    }
+  }, ({projectId, fileId}) => callTool(() =>
+    client.post(`/projects/${projectId}/files/${fileId}/sync`)))
 
   server.registerTool('operate_file', {
     title: 'Operate file',

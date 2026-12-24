@@ -10,7 +10,8 @@ export function registerTranslationTools(server, client) {
       'Provide items (JSON mode) or filePath (multipart). Strings are matched by key and new ' +
       'strings are not created. Without force, empty translations, translations equal to the ' +
       'original, unchanged translations and manually translated strings are skipped. ' +
-      'Returns the new revision or a status such as hashMatched/unchanged/empty.',
+      'Content hash is not checked server-side; pass hash to record it in the new revision ' +
+      '(returned as lastImportHash). Returns the new revision or a status such as unchanged/empty.',
     inputSchema: {
       projectId,
       fileId: z.number().int().positive().describe('File ID'),
@@ -22,18 +23,17 @@ export function registerTranslationTools(server, client) {
       })).optional().describe('Strings to import (JSON mode)'),
       filePath: z.string().optional().describe('Local path of a file to upload (multipart mode)'),
       path: z.string().optional().describe('Directory recorded in file history, multipart mode only'),
-      hash: z.string().optional().describe('Import content hash used to skip duplicate imports'),
-      force: z.boolean().optional().describe('Overwrite manually edited translations'),
-      skip: z.boolean().optional().describe('Skip the hash check and import anyway')
+      hash: z.string().optional().describe('Import content hash recorded in the new revision (returned as lastImportHash)'),
+      force: z.boolean().optional().describe('Overwrite manually edited translations')
     }
-  }, ({projectId, fileId, filename, items, filePath, path, hash, force, skip}) => callTool(async () => {
+  }, ({projectId, fileId, filename, items, filePath, path, hash, force}) => callTool(async () => {
     const endpoint = `/projects/${projectId}/files/${fileId}/translation`
 
     if (items) {
       if (!filename) {
         throw new Error('filename is required when using items')
       }
-      return client.post(endpoint, {items, filename, hash, force, skip})
+      return client.post(endpoint, {items, filename, hash, force})
     }
 
     if (!filePath) {
@@ -47,11 +47,11 @@ export function registerTranslationTools(server, client) {
     if (path) {
       form.append('path', path)
     }
+    if (hash) {
+      form.append('hash', hash)
+    }
     if (force) {
       form.append('force', 'true')
-    }
-    if (skip) {
-      form.append('skip', 'true')
     }
     return client.postForm(endpoint, form)
   }))
