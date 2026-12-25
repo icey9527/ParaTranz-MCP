@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import {mkdtemp, writeFile, rm} from 'node:fs/promises'
+import {tmpdir} from 'node:os'
+import {join} from 'node:path'
 import {registerTools} from '../src/tools/index.js'
 import {createSerialQueue} from '../src/serial-queue.js'
 
@@ -21,8 +24,8 @@ function createFakeClient() {
       calls.push({path, query})
       return {ok: true}
     },
-    getRedirect: async path => {
-      calls.push({path, redirect: true})
+    getRedirect: async (path, query) => {
+      calls.push({path, query, redirect: true})
       return {status: 302, location: 'https://oss.example.test/archive.zip'}
     },
     put: async (path, body) => {
@@ -36,6 +39,10 @@ function createFakeClient() {
     delete: async (path, query, options) => {
       calls.push({method: 'DELETE', path, query, options})
       return {ok: true}
+    },
+    postForm: async (path, form) => {
+      calls.push({path, form})
+      return {ok: true}
     }
   }
   return client
@@ -47,6 +54,7 @@ test('registers the full tool set', () => {
 
   assert.deepEqual([...server.tools.keys()].sort(), [
     'add_comment',
+    'archive_project',
     'batch_update_strings',
     'create_issue',
     'create_task',
@@ -75,6 +83,7 @@ test('registers the full tool set', () => {
     'import_file_translation',
     'import_terms',
     'list_announcements',
+    'list_artifacts',
     'list_comments',
     'list_file_labels',
     'list_file_revisions',
@@ -94,8 +103,10 @@ test('registers the full tool set', () => {
     'project_overview',
     'qa_check',
     'reply_issue',
+    'sync_file_stats',
     'trigger_project_export',
     'trigger_task_export',
+    'unarchive_project',
     'update_string',
     'update_task',
     'update_task_strings',
@@ -150,6 +161,81 @@ test('serial queue preserves call order', async () => {
 
   await Promise.all([first, second])
   assert.deepEqual(events, ['first:start', 'first:end', 'second:start'])
+})
+
+test('archive, artifact history and file sync tools map to API endpoints', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  registerTools(server, client)
+
+  await server.tools.get('archive_project').handler({projectId: 1})
+  await server.tools.get('unarchive_project').handler({projectId: 1})
+  await server.tools.get('sync_file_stats').handler({projectId: 1, fileId: 2})
+  await server.tools.get('list_artifacts').handler({projectId: 1, page: 2, pageSize: 20})
+  await server.tools.get('get_artifact_link').handler({projectId: 1, id: 9})
+  await server.tools.get('list_projects').handler({archived: true})
+
+  assert.deepEqual(client.calls[0], {method: 'POST', path: '/projects/1/archive', body: undefined, query: undefined, options: undefined})
+  assert.deepEqual(client.calls[1], {method: 'DELETE', path: '/projects/1/archive', query: undefined, options: undefined})
+  assert.deepEqual(client.calls[2], {method: 'POST', path: '/projects/1/files/2/sync', body: undefined, query: undefined, options: undefined})
+  assert.deepEqual(client.calls[3], {path: '/projects/1/artifacts', query: {page: 2, pageSize: 20}})
+  assert.deepEqual(client.calls[4], {
+    path: '/projects/1/artifacts/download',
+    query: {id: 9},
+    redirect: true
+  })
+  assert.deepEqual(client.calls[5], {path: '/projects', query: {archived: true}})
+})
+
+test('import_file_translation records hash without server-side skip', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  registerTools(server, client)
+
+  const {config, handler} = server.tools.get('import_file_translation')
+  assert.equal(config.inputSchema.skip, undefined)
+
+  const result = await handler({
+    projectId: 1,
+    fileId: 2,
+    filename: 'a.csv.json',
+    items: [{key: 'a'}],
+    hash: 'abc',
+    force: true
+  })
+  assert.equal(result.isError, undefined)
+  assert.deepEqual(client.calls[0], {
+    method: 'POST',
+    path: '/projects/1/files/2/translation',
+    body: {items: [{key: 'a'}], filename: 'a.csv.json', hash: 'abc', force: true},
+    query: undefined,
+    options: undefined
+  })
+})
+
+test('import_file_translation forwards hash in multipart mode', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  registerTools(server, client)
+
+  const dir = await mkdtemp(join(tmpdir(), 'paratranz-mcp-'))
+  try {
+    const filePath = join(dir, 'a.csv')
+    await writeFile(filePath, 'key,translation\na,b\n')
+    const result = await server.tools.get('import_file_translation').handler({
+      projectId: 1,
+      fileId: 2,
+      filePath,
+      filename: 'a.csv',
+      hash: 'abc'
+    })
+    assert.equal(result.isError, undefined)
+    assert.equal(client.calls[0].path, '/projects/1/files/2/translation')
+    assert.equal(client.calls[0].form.get('hash'), 'abc')
+    assert.equal(client.calls[0].form.get('filename'), 'a.csv')
+  } finally {
+    await rm(dir, {recursive: true, force: true})
+  }
 })
 
 test('write tools validate required fields', async () => {

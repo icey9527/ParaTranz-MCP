@@ -193,6 +193,9 @@ export class ParatranzClient {
           continue
         }
         for (const item of Array.isArray(value) ? value : [value]) {
+          if (item === false) {
+            continue
+          }
           url.searchParams.append(key, String(item))
         }
       }

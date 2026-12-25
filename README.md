@@ -59,15 +59,15 @@ yarn test
 
 项目与文件：
 
-- `list_projects`：项目列表（game/uid/stage/source/target/filter 等筛选）
-- `get_project`：项目详情
+- `list_projects`：项目列表（game/uid/stage/source/target/filter/archived 等筛选，默认不含归档项目）
+- `get_project`：项目详情（含数量上限与归档状态）
 - `list_files` / `get_file`：文件列表与信息
 - `get_file_strings`：某文件的全部词条（结果可能较大）
 - `get_file_content`：归档的原文内容，可按版本或词条定位
 - `list_file_revisions`：文件上传/导入/删除历史
 - `list_file_labels`：文件标签
 - `list_jobs` / `get_job`：导出任务列表与轮询
-- `get_latest_artifact` / `get_artifact_link`：最近导出产物与签名下载链接
+- `list_artifacts` / `get_latest_artifact` / `get_artifact_link`：构建历史、最近导出产物与签名下载链接（`id` 可下载指定历史产物）
 
 词条与翻译：
 
@@ -98,15 +98,15 @@ yarn test
 
 ### 写入
 
-- 文件：`operate_file`（目录重命名 renameFolder / 文件合并 mergeFiles）
+- 文件：`operate_file`（目录重命名 renameFolder / 文件合并 mergeFiles）、`sync_file_stats`（按词条数据修复文件与任务进度）
 - 词条：`update_string`、`batch_update_strings`（单次最多 1000 条；多条更新优先走 batch；删除不暴露）
-- 翻译导入：`import_file_translation`（items JSON 模式或本地文件 multipart）
+- 翻译导入：`import_file_translation`（items JSON 模式或本地文件 multipart；`hash` 仅记录，不再跳过重复导入）
 - 术语：`create_term`、`update_term`（均支持 `variants` 变体）、`delete_term`（仅创建者/管理员，支持 `dryRun` 预演）、`import_terms`（JSON/CSV，可选 overwrite）
 - 任务：`create_task`、`update_task`、`operate_task`、`update_task_strings`、`trigger_task_export`
-- 项目导出：`trigger_project_export`
+- 项目：`archive_project` / `unarchive_project`（归档转只读与恢复）、`trigger_project_export`
 - 讨论：`create_issue`、`reply_issue`
 
-写操作按项目角色校验：文件/翻译导入/任务/标签写需管理员，词条写入需翻译者以上，术语创建需成员，术语删除仅创建者/管理员。词条删除与站内专用接口（加入口令、测试题库）不会暴露。
+写操作按项目角色校验：文件/翻译导入/任务/标签写需管理员，词条写入需翻译者以上，术语创建需成员，术语删除仅创建者/管理员。归档项目为只读，写操作返回 403，需先取消归档。词条删除与站内专用接口（加入口令、测试题库）不会暴露。
 
 ## 发布
 
