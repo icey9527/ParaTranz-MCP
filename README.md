@@ -135,7 +135,7 @@ yarn test
 
 [MIT](./LICENSE)
 
-## Fork 增强（icey9527，相对上游 paratranz/mcp）
+## Fork 增强（相对上游 paratranz/mcp）
 
 ### 署名与安全
 - 写操作自动用 Token 换 sid 会话署名（只带 Cookie，不带 Authorization），编辑记录署名，不再匿名导入。

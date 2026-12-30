@@ -129,7 +129,7 @@ trigger it manually from Actions → Publish → Run workflow.
 
 [MIT](./LICENSE)
 
-## Fork enhancements (icey9527, vs upstream paratranz/mcp)
+## Fork enhancements (vs upstream paratranz/mcp)
 
 ### Attribution & safety
 - Writes exchange the token for a sid session (Cookie only, no Authorization), so edits are attributed, not anonymous imports.
