@@ -53,12 +53,17 @@ test('registers the full tool set', () => {
   registerTools(server, createFakeClient())
 
   assert.deepEqual([...server.tools.keys()].sort(), [
+    'add_announcement_comment',
     'add_comment',
+    'add_files_to_task',
+    'add_term_comment',
     'archive_project',
     'batch_update_strings',
+    'create_announcement',
     'create_issue',
     'create_task',
     'create_term',
+    'delete_announcement',
     'delete_comment',
     'delete_term',
     'find_unused_terms',
@@ -102,11 +107,13 @@ test('registers the full tool set', () => {
     'operate_task',
     'project_overview',
     'qa_check',
+    'remove_files_from_task',
     'reply_issue',
     'sync_file_stats',
     'trigger_project_export',
     'trigger_task_export',
     'unarchive_project',
+    'update_announcement',
     'update_string',
     'update_task',
     'update_task_strings',
@@ -529,4 +536,71 @@ test('project_overview aggregates stages tasks and counts', async () => {
   assert.equal(data.termCount, 9)
   assert.equal(data.fileCount, 2)
   assert.equal(data.tasks[0].title, 'T')
+})
+
+test('term/announcement comments and announcement CRUD map to captured endpoints', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  registerTools(server, client)
+
+  await server.tools.get('add_term_comment').handler({tid: 2012689, content: '评论内容'})
+  await server.tools.get('add_announcement_comment').handler({tid: 5663, content: '公告评论测试。'})
+  await server.tools.get('create_announcement').handler(
+    {projectId: 20296, title: '公告测试', content: '正文测试#', internal: true})
+  await server.tools.get('update_announcement').handler(
+    {projectId: 20296, announcementId: 5663, bumped: true})
+  await server.tools.get('delete_announcement').handler(
+    {projectId: 20296, announcementId: 5663, dryRun: true})
+
+  assert.deepEqual(client.calls[0].body,
+    {type: 'term', tid: 2012689, content: '评论内容', images: []})
+  assert.equal(client.calls[0].path, '/comments')
+  assert.deepEqual(client.calls[1].body,
+    {type: 'announcement', tid: 5663, content: '公告评论测试。', images: []})
+  assert.equal(client.calls[2].path, '/projects/20296/announcements')
+  assert.deepEqual(client.calls[2].body, {
+    category: 'announcement', bumped: false,
+    title: '公告测试', content: '正文测试#', internal: true
+  })
+  assert.equal(client.calls[3].path, '/projects/20296/announcements/5663')
+  assert.deepEqual(client.calls[3].body, {bumped: true})
+  assert.deepEqual(client.calls[4].options, {dryRun: true})
+})
+
+test('add_files_to_task resolves folder recursively, dryRun previews, serial add/remove', async () => {
+  const server = createFakeServer()
+  const client = createFakeClient()
+  client.get = async (path, query) => {
+    client.calls.push({path, query})
+    return [
+      {id: 11, name: '剧情/第一章/a.json'},
+      {id: 12, name: '剧情/第一章/子/b.json'},
+      {id: 13, name: '剧情/第二章/c.json'}
+    ]
+  }
+  registerTools(server, client)
+
+  const preview = await server.tools.get('add_files_to_task').handler(
+    {projectId: 10058, taskId: 4769, folder: '剧情/第一章/', dryRun: true})
+  const previewData = JSON.parse(preview.content[0].text)
+  assert.equal(previewData.matched, 2)
+  assert.deepEqual(previewData.files.map(f => f.id), [11, 12])
+  assert.equal(client.calls.filter(c => c.method === 'POST').length, 0)
+  assert.deepEqual(client.calls[0].query, {name: '剧情/第一章/', list: true, size: undefined})
+
+  await server.tools.get('add_files_to_task').handler(
+    {projectId: 10058, taskId: 4769, fileIds: [3448355]})
+  const post = client.calls.find(c => c.method === 'POST')
+  assert.equal(post.path, '/projects/10058/tasks/4769/files')
+  assert.deepEqual(post.body, {mode: 1, fileId: 3448355})
+
+  await server.tools.get('remove_files_from_task').handler(
+    {projectId: 10058, taskId: 4769, fileIds: [3448355]})
+  const del = client.calls.find(c => c.method === 'DELETE')
+  assert.equal(del.path, '/projects/10058/tasks/4769/files')
+  assert.deepEqual(del.query, {file: 3448355})
+
+  const noSelector = await server.tools.get('add_files_to_task').handler(
+    {projectId: 1, taskId: 2})
+  assert.equal(noSelector.isError, true)
 })

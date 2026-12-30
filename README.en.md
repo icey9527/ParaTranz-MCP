@@ -94,9 +94,11 @@ Collaboration:
 - Strings: `update_string`, `batch_update_strings` (up to 1000 per call; prefer batch for multiple updates; deletion is not exposed)
 - Translation import: `import_file_translation` (JSON items or multipart file; `hash` is recorded only, duplicate imports are no longer skipped)
 - Terms: `create_term`, `update_term` (both support `variants`), `delete_term` (creator/manager only, supports `dryRun`), `import_terms` (JSON/CSV, optional overwrite)
-- Tasks: `create_task`, `update_task`, `operate_task`, `update_task_strings`, `trigger_task_export`
+- Tasks: `create_task`, `update_task`, `operate_task`, `update_task_strings`, `add_files_to_task` / `remove_files_from_task` (select by fileIds, name search, or recursive folder prefix; `dryRun` previews matches), `trigger_task_export`
 - Project: `archive_project` / `unarchive_project` (make read-only / restore writes), `trigger_project_export`
 - Discussions: `create_issue`, `reply_issue`
+- Announcements: `create_announcement`, `update_announcement`, `delete_announcement` (`dryRun` supported)
+- Comments: `add_comment` (string), `add_term_comment` (term), `add_announcement_comment` (announcement)
 
 Write operations check project roles: file writes, translation imports, tasks and file labels require manager; string writes require translator or above; term creation requires project membership; term deletion is creator/manager only. Archived projects are read-only and reject writes with 403 until unarchived. String deletion and site-internal endpoints (join password, application tests) are not exposed.
 
@@ -137,7 +139,9 @@ trigger it manually from Actions → Publish → Run workflow.
 - Errors carry method/path, 401 distinguishes token vs sid; compact JSON responses save context.
 
 ### New tools
-- Comments: `list_comments` / `add_comment` / `delete_comment` (string comments; no verified term-comment API, none invented).
+- Comments: `list_comments` / `add_comment` / `add_term_comment` / `add_announcement_comment` / `delete_comment` (string, term and announcement comments).
+- Announcement writes: `create_announcement` / `update_announcement` / `delete_announcement`.
+- Task files: `add_files_to_task` / `remove_files_from_task` with file-ID, name-search or recursive folder-prefix selection and `dryRun` preview; file search via `list_files` `name` (server-side fuzzy match).
 - `list_notifications`: site notifications.
 - `delete_term` (creator/manager, dryRun); term create/update support `variants`.
 - `find_unused_terms`: scans all terms vs string originals, paginated compact unused list.

@@ -2,6 +2,7 @@ import {z} from 'zod'
 import {callTool} from './helpers.js'
 
 const projectId = z.number().int().positive().describe('Project ID')
+const dryRun = z.boolean().optional().describe('仅预演，不实际写入')
 
 export function registerCollaborationTools(server, client) {
   server.registerTool('list_members', {
@@ -37,6 +38,55 @@ export function registerCollaborationTools(server, client) {
     }
   }, ({projectId, announcementId}) => callTool(() =>
     client.get(`/projects/${projectId}/announcements/${announcementId}`)))
+
+  server.registerTool('create_announcement', {
+    title: 'Create announcement',
+    description: 'Create a project announcement. Requires manager role or above.',
+    inputSchema: {
+      projectId,
+      title: z.string().describe('Announcement title'),
+      content: z.string().describe('Announcement body, markdown'),
+      category: z.string().optional().describe('Category, default announcement'),
+      bumped: z.boolean().optional().describe('Pin the announcement'),
+      internal: z.boolean().optional().describe('Internal only (members)'),
+      dryRun
+    }
+  }, ({projectId, dryRun, ...body}) => callTool(() =>
+    client.post(`/projects/${projectId}/announcements`,
+      {category: 'announcement', bumped: false, ...body},
+      undefined, dryRun ? {dryRun: true} : undefined)))
+
+  server.registerTool('update_announcement', {
+    title: 'Update announcement',
+    description: 'Update an announcement (conventional REST PUT). Requires manager role or above.',
+    inputSchema: {
+      projectId,
+      announcementId: z.number().int().positive().describe('Announcement ID'),
+      title: z.string().optional(),
+      content: z.string().optional(),
+      category: z.string().optional(),
+      bumped: z.boolean().optional(),
+      internal: z.boolean().optional(),
+      dryRun
+    }
+  }, ({projectId, announcementId, dryRun, ...raw}) => callTool(() => {
+    const body = Object.fromEntries(Object.entries(raw).filter(([, v]) => v !== undefined))
+    if (!Object.keys(body).length) throw new Error('Provide at least one field to update')
+    return client.put(`/projects/${projectId}/announcements/${announcementId}`, body,
+      undefined, dryRun ? {dryRun: true} : undefined)
+  }))
+
+  server.registerTool('delete_announcement', {
+    title: 'Delete announcement',
+    description: 'Delete an announcement (conventional REST DELETE). Requires manager role or above.',
+    inputSchema: {
+      projectId,
+      announcementId: z.number().int().positive().describe('Announcement ID'),
+      dryRun
+    }
+  }, ({projectId, announcementId, dryRun}) => callTool(() =>
+    client.delete(`/projects/${projectId}/announcements/${announcementId}`,
+      undefined, dryRun ? {dryRun: true} : undefined)))
 
   server.registerTool('list_issues', {
     title: 'List issues',

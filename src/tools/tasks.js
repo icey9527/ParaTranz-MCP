@@ -4,6 +4,43 @@ import {callTool} from './helpers.js'
 const projectId = z.number().int().positive().describe('Project ID')
 const taskId = z.number().int().positive().describe('Task ID')
 const kind = z.enum(['source', 'translation']).describe('Export kind: source or translation')
+const dryRun = z.boolean().optional().describe('仅预演：返回匹配文件，不实际写入')
+
+// Resolve target files without pulling the whole project when avoidable:
+// explicit fileIds win; name uses server-side fuzzy search (?name=);
+// folder searches by the prefix then keeps exact prefix matches locally
+// (recursive: subfolders included). list=true keeps payloads light.
+async function resolveTaskFiles(client, projectId, {fileIds, name, folder, limit}) {
+  const byId = new Map()
+  for (const id of fileIds || []) byId.set(id, {id})
+  const searches = []
+  if (name) searches.push({query: name, prefix: null})
+  if (folder) searches.push({query: folder, prefix: folder})
+  for (const {query, prefix} of searches) {
+    const data = await client.get(`/projects/${projectId}/files`,
+      {name: query, list: true, size: limit})
+    const rows = Array.isArray(data) ? data : (data?.results || [])
+    for (const row of rows) {
+      const id = row?.id
+      const fileName = row?.name
+      if (!Number.isInteger(id)) continue
+      if (prefix && !(typeof fileName === 'string' && fileName.startsWith(prefix))) continue
+      byId.set(id, {id, name: fileName})
+    }
+  }
+  return [...byId.values()]
+}
+
+const fileSelector = {
+  fileIds: z.array(z.number().int().positive()).max(1000).optional()
+    .describe('Explicit file IDs'),
+  name: z.string().optional()
+    .describe('Server-side fuzzy file-name search; all matches are selected'),
+  folder: z.string().optional()
+    .describe('Folder prefix, recursive (e.g. "剧情/第一章/"); searched server-side then prefix-filtered'),
+  limit: z.number().int().min(1).max(1000).optional()
+    .describe('Max files returned per search, default server limit')
+}
 
 export function registerTaskTools(server, client) {
   server.registerTool('list_tasks', {
@@ -121,6 +158,62 @@ export function registerTaskTools(server, client) {
     }
   }, ({projectId, taskId, op, items}) => callTool(() =>
     client.put(`/projects/${projectId}/tasks/${taskId}/strings`, {op, items})))
+
+  server.registerTool('add_files_to_task', {
+    title: 'Add files to task',
+    description: 'Attach files to a task (管理任务文件). Select by fileIds, name search, ' +
+      'and/or folder prefix (recursive); at least one selector required. Files are added ' +
+      'serially one by one. dryRun previews matched files without writing. ' +
+      'Requires manager role or above.',
+    inputSchema: {
+      projectId, taskId, ...fileSelector,
+      mode: z.number().int().optional()
+        .describe('Attach mode sent to API, default 1 (site UI value; semantics undocumented)'),
+      dryRun
+    }
+  }, ({projectId, taskId, mode, dryRun, ...selector}) => callTool(async () => {
+    if (!selector.fileIds?.length && !selector.name && !selector.folder) {
+      throw new Error('Provide fileIds, name, or folder')
+    }
+    const files = await resolveTaskFiles(client, projectId, selector)
+    if (dryRun) return {dryRun: true, matched: files.length, files}
+    const added = []
+    const failed = []
+    for (const file of files) {
+      try {
+        await client.post(`/projects/${projectId}/tasks/${taskId}/files`,
+          {mode: mode ?? 1, fileId: file.id})
+        added.push(file.id)
+      } catch (err) {
+        failed.push({fileId: file.id, name: file.name, error: String(err?.message || err)})
+      }
+    }
+    return {matched: files.length, added: added.length, addedIds: added, failed}
+  }))
+
+  server.registerTool('remove_files_from_task', {
+    title: 'Remove files from task',
+    description: 'Detach files from a task. Same selectors as add_files_to_task; ' +
+      'dryRun previews matched files. Requires manager role or above.',
+    inputSchema: {projectId, taskId, ...fileSelector, dryRun}
+  }, ({projectId, taskId, dryRun, ...selector}) => callTool(async () => {
+    if (!selector.fileIds?.length && !selector.name && !selector.folder) {
+      throw new Error('Provide fileIds, name, or folder')
+    }
+    const files = await resolveTaskFiles(client, projectId, selector)
+    if (dryRun) return {dryRun: true, matched: files.length, files}
+    const removed = []
+    const failed = []
+    for (const file of files) {
+      try {
+        await client.delete(`/projects/${projectId}/tasks/${taskId}/files`, {file: file.id})
+        removed.push(file.id)
+      } catch (err) {
+        failed.push({fileId: file.id, name: file.name, error: String(err?.message || err)})
+      }
+    }
+    return {matched: files.length, removed: removed.length, removedIds: removed, failed}
+  }))
 
   server.registerTool('trigger_task_export', {
     title: 'Trigger task export',

@@ -1,8 +1,8 @@
 import {z} from 'zod'
 import {callTool} from './helpers.js'
 
-const commentType = z.string().optional().describe('评论类型，默认 text（词条评论）；' +
-  'ParaTranz 官方 OpenAPI 未公开评论接口，术语评论类型值未经实测，不要臆测传 term')
+const commentType = z.enum(['text', 'term', 'announcement']).optional()
+  .describe('评论类型：text 词条（默认）/ term 术语 / announcement 公告（站内接口实测）')
 const dryRun = z.boolean().optional().describe('仅预演，不实际写入')
 
 export function registerCommentTools(server, client) {
@@ -58,8 +58,8 @@ export function registerCommentTools(server, client) {
 
   server.registerTool('add_comment', {
     title: 'Add comment',
-    description: 'Add a comment to a string entry (type=text, tid=string ID). Requires login. ' +
-      'Term comments are not a documented ParaTranz API; do not assume type=term works.',
+    description: 'Add a comment: type=text tid=string ID (default), type=term tid=term ID, ' +
+      'type=announcement tid=announcement ID. Requires login.',
     inputSchema: {
       tid: z.number().int().positive().describe('词条 ID'),
       content: z.string().describe('评论内容'),
@@ -79,6 +79,26 @@ export function registerCommentTools(server, client) {
     }
     return client.post('/comments', body, undefined, dryRun ? {dryRun: true} : undefined)
   }))
+
+  for (const [name, type, label] of [
+    ['add_term_comment', 'term', 'term'],
+    ['add_announcement_comment', 'announcement', 'announcement']
+  ]) {
+    server.registerTool(name, {
+      title: `Add ${label} comment`,
+      description: `Add a comment to a ${label} (POST /comments type=${type}). Requires login.`,
+      inputSchema: {
+        tid: z.number().int().positive().describe(`${label} ID`),
+        content: z.string().describe('评论内容'),
+        replyTo: z.number().int().positive().optional().describe('回复的评论 ID'),
+        dryRun
+      }
+    }, ({tid, content, replyTo, dryRun}) => callTool(() => {
+      const body = {type, tid, content, images: []}
+      if (replyTo !== undefined) body.replyTo = replyTo
+      return client.post('/comments', body, undefined, dryRun ? {dryRun: true} : undefined)
+    }))
+  }
 
   server.registerTool('delete_comment', {
     title: 'Delete comment',

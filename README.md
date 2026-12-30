@@ -102,9 +102,11 @@ yarn test
 - 词条：`update_string`、`batch_update_strings`（单次最多 1000 条；多条更新优先走 batch；删除不暴露）
 - 翻译导入：`import_file_translation`（items JSON 模式或本地文件 multipart；`hash` 仅记录，不再跳过重复导入）
 - 术语：`create_term`、`update_term`（均支持 `variants` 变体）、`delete_term`（仅创建者/管理员，支持 `dryRun` 预演）、`import_terms`（JSON/CSV，可选 overwrite）
-- 任务：`create_task`、`update_task`、`operate_task`、`update_task_strings`、`trigger_task_export`
+- 任务：`create_task`、`update_task`、`operate_task`、`update_task_strings`、`add_files_to_task` / `remove_files_from_task`（按 fileIds / 文件名搜索 / 文件夹前缀递归选择，`dryRun` 预览匹配文件）、`trigger_task_export`
 - 项目：`archive_project` / `unarchive_project`（归档转只读与恢复）、`trigger_project_export`
 - 讨论：`create_issue`、`reply_issue`
+- 公告：`create_announcement`、`update_announcement`、`delete_announcement`（支持 `dryRun`）
+- 评论：`add_comment`（词条）、`add_term_comment`（术语）、`add_announcement_comment`（公告）
 
 写操作按项目角色校验：文件/翻译导入/任务/标签写需管理员，词条写入需翻译者以上，术语创建需成员，术语删除仅创建者/管理员。归档项目为只读，写操作返回 403，需先取消归档。词条删除与站内专用接口（加入口令、测试题库）不会暴露。
 
@@ -143,7 +145,9 @@ yarn test
 - 错误带 method/path，401 区分 token/sid；返回紧凑 JSON 省上下文。
 
 ### 新增工具
-- 评论：`list_comments` / `add_comment` / `delete_comment`（词条评论；术语评论无已证实接口，未臆造）。
+- 评论：`list_comments` / `add_comment` / `add_term_comment` / `add_announcement_comment` / `delete_comment`（词条、术语、公告评论）。
+- 公告写入：`create_announcement` / `update_announcement` / `delete_announcement`。
+- 任务文件：`add_files_to_task` / `remove_files_from_task`，可按文件 ID、文件名搜索或文件夹前缀递归批量选择，`dryRun` 先预览；文件搜索用 `list_files` 的 `name` 参数（服务端模糊匹配）。
 - `list_notifications`：站内通知。
 - `delete_term`：删除术语（创建者/管理员，支持 dryRun）；术语创建/更新支持 `variants` 变体。
 - `find_unused_terms`：批量扫全部术语与词条原文，报未命中术语，分页紧凑返回。
