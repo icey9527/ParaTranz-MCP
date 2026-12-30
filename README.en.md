@@ -4,6 +4,31 @@ English | [简体中文](./README.md)
 
 An MCP (Model Context Protocol) server for [ParaTranz](https://paratranz.cn). It runs over stdio and lets MCP-capable AI clients query and edit ParaTranz projects directly.
 
+## Fork enhancements
+
+### Attribution & safety
+- Writes exchange the token for a sid session (Cookie only, no Authorization), so edits are attributed, not anonymous imports.
+- Write gate: writes off by default, enable with `PARATRANZ_ALLOW_WRITE=1`; main write tools support `dryRun`.
+- `PARATRANZ_SESSION_PATH` session cache shared across processes; on 401 re-reads a peer-refreshed sid, atomic writes, mitigating concurrent-subagent 401s.
+- Global serial queue, tunable `PARATRANZ_MIN_INTERVAL_MS` (default 200ms); 429 retried once per Retry-After, capped at 30s.
+- Errors carry method/path, 401 distinguishes token vs sid; compact JSON responses save context.
+
+### New tools
+- Comments: `list_comments` / `add_comment` / `add_term_comment` / `add_announcement_comment` / `delete_comment` (string, term and announcement comments).
+- Announcement writes: `create_announcement` / `update_announcement` / `delete_announcement`.
+- Task files: `add_files_to_task` / `remove_files_from_task` with file-ID, name-search or recursive folder-prefix selection and `dryRun` preview; file search via `list_files` `name` (server-side fuzzy match).
+- `list_notifications`: site notifications.
+- `delete_term` (creator/manager, dryRun); term create/update support `variants`.
+- `find_unused_terms`: scans all terms vs string originals, paginated compact unused list.
+- `project_overview`: languages, per-stage counts, tasks, term/file/notification counts in one call.
+- `qa_check`: read-only placeholder/number/newline/term-usage candidates.
+- `get_string_context`: neighbouring strings in the same file.
+
+### String enhancements
+- `list_strings` / `get_string` accept `terms:true` to attach matched terms.
+- Optimistic lock: strings carry `fp` fingerprint; updates accept `expect`, refusing stale writes.
+- `update_string` uses the effective collection path; batch auto-chunks, rejects duplicates/empties, reports partial progress.
+
 ## Requirements
 
 - Node.js >= 20
@@ -128,28 +153,3 @@ trigger it manually from Actions → Publish → Run workflow.
 ## License
 
 [MIT](./LICENSE)
-
-## Fork enhancements (vs upstream paratranz/mcp)
-
-### Attribution & safety
-- Writes exchange the token for a sid session (Cookie only, no Authorization), so edits are attributed, not anonymous imports.
-- Write gate: writes off by default, enable with `PARATRANZ_ALLOW_WRITE=1`; main write tools support `dryRun`.
-- `PARATRANZ_SESSION_PATH` session cache shared across processes; on 401 re-reads a peer-refreshed sid, atomic writes, mitigating concurrent-subagent 401s.
-- Global serial queue, tunable `PARATRANZ_MIN_INTERVAL_MS` (default 200ms); 429 retried once per Retry-After, capped at 30s.
-- Errors carry method/path, 401 distinguishes token vs sid; compact JSON responses save context.
-
-### New tools
-- Comments: `list_comments` / `add_comment` / `add_term_comment` / `add_announcement_comment` / `delete_comment` (string, term and announcement comments).
-- Announcement writes: `create_announcement` / `update_announcement` / `delete_announcement`.
-- Task files: `add_files_to_task` / `remove_files_from_task` with file-ID, name-search or recursive folder-prefix selection and `dryRun` preview; file search via `list_files` `name` (server-side fuzzy match).
-- `list_notifications`: site notifications.
-- `delete_term` (creator/manager, dryRun); term create/update support `variants`.
-- `find_unused_terms`: scans all terms vs string originals, paginated compact unused list.
-- `project_overview`: languages, per-stage counts, tasks, term/file/notification counts in one call.
-- `qa_check`: read-only placeholder/number/newline/term-usage candidates.
-- `get_string_context`: neighbouring strings in the same file.
-
-### String enhancements
-- `list_strings` / `get_string` accept `terms:true` to attach matched terms.
-- Optimistic lock: strings carry `fp` fingerprint; updates accept `expect`, refusing stale writes.
-- `update_string` uses the effective collection path; batch auto-chunks, rejects duplicates/empties, reports partial progress.
